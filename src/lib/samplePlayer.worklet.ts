@@ -16,6 +16,8 @@ class StudioSamplePlayer extends AudioWorkletProcessor {
   });
   private events: SampleEvent[] = [];
   private cursor = 0;
+  private chords = false;
+  private held = new Map<number,number>();
 
   constructor() {
     super();
@@ -30,6 +32,18 @@ class StudioSamplePlayer extends AudioWorkletProcessor {
         return;
       }
 
+      if(data.type==='mix'){
+        for(const ch of [0,1,2,9])this.synth.controllerChange(ch,11,Math.round(data.score*127));
+        if(this.chords!==data.chords){
+          this.chords=data.chords;
+          for(const [key,velocity] of this.held){
+            if(this.chords)this.synth.noteOn(3,key,velocity);
+            else this.synth.noteOff(3,key);
+          }
+        }
+        return;
+      }
+      this.held.clear();
       this.synth.stopAll(true);
       this.cursor = 0;
       this.events = data.type === 'play' ? data.events : [];
@@ -40,6 +54,8 @@ class StudioSamplePlayer extends AudioWorkletProcessor {
           this.synth.pitchWheel(channel, data.bend);
         }
         this.synth.programChange(9, 0);
+        this.synth.programChange(3,0);
+        this.synth.pitchWheel(3,data.bend);
       }
     };
   }
@@ -57,6 +73,11 @@ class StudioSamplePlayer extends AudioWorkletProcessor {
       }
       rendered = frame;
       this.cursor++;
+      if(event.channel===3){
+        if(event.velocity)this.held.set(event.key,event.velocity);
+        else this.held.delete(event.key);
+        if(!this.chords)continue;
+      }
       if (event.velocity) this.synth.noteOn(event.channel, event.key, event.velocity);
       else this.synth.noteOff(event.channel, event.key);
     }

@@ -11,7 +11,8 @@ export function leadNotes(song:SongAnalysis,instrumentId?:string):Note[]{
   const middleRegister=song.notes.filter(n=>n.pitch>=59 && n.pitch<=84);
   const notes=song.leadNotes??(marked.length?marked:middleRegister.length?middleRegister:song.notes);
   const instrument=instrumentId?getInstrument(instrumentId):undefined;
-  if(instrument?.clef==='bass' || instrument?.id.includes('bass'))return notes;
+  if(song.mode==='arrangement' && instrument)return song.notes;
+  if(instrument?.clef==='bass' || instrument?.id.includes('bass') || instrument?.synthType==='sax')return notes;
 
   // Lift brief low pitches only when nearby melody on both sides agrees on a register.
   const ordered=[...notes].sort((a,b)=>a.startTime-b.startTime);
@@ -73,11 +74,28 @@ export function barRange(section:Section){
   return m.length?'Bars '+(m[0].index+1)+'–'+(m[m.length-1].index+1):'';
 }
 
+// A single two-bar echo is easier to read straight through. Keep both
+// performances, including any differences, and keep manual markings intact.
+function writtenSections(sections:Section[]) {
+  const result:Section[]=[];
+  for(let i=0;i<sections.length;i++){
+    const a=sections[i], b=sections[i+1];
+    if(a.repeatId && b?.repeatId===a.repeatId &&
+        sections[i-1]?.repeatId!==a.repeatId && sections[i+2]?.repeatId!==a.repeatId &&
+        [a,b].every(s=>!s.manualForm && s.measures.length===2 && !s.measures.some(m=>m.ending))){
+      const measures=[...a.measures,...b.measures].map(m=>({...m,repeatStart:false,repeatEnd:false}));
+      result.push({...a,repeatId:undefined,endTime:b.endTime,measures});
+      i++;
+    }else result.push(a);
+  }
+  return result;
+}
+
 export function chart(song:SongAnalysis,compact=true) {
   const groups=new Map<string, Section[]>();
   const order:OrderEntry[]=[];
   let previousKey:string|undefined;
-  for(const section of song.sections){
+  for(const section of writtenSections(song.sections)){
     const key=compact?(section.repeatId??section.id):section.id;
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key)!.push(section);

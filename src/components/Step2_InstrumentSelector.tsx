@@ -33,16 +33,12 @@ export function Step2_InstrumentSelector({
   mode,cloudConsent,onCloudConsentChange,
 }: Step2_InstrumentSelectorProps) {
   const [search, setSearch] = useState<string>('');
-  const [selectedId, setSelectedId] = useState<string>(currentInstrument);
+  const [pianoReady,setPianoReady]=useState(false);
+  const [demucsReady,setDemucsReady]=useState(false);
   const [muscriptorReady, setMuscriptorReady] = useState(false);
   const [klangioReady, setKlangioReady] = useState(false);
   const klangioEligible = klangioReady && !!klangioPianoModel(mode,currentInstrument,fullBand);
   const families = getInstrumentsByFamily();
-  const canFocus=isExactPiano(mode,currentInstrument,fullBand);
-  useEffect(()=>{
-    if(engine==='ensemble' && !canFocus)onEngineChange('auto');
-  },[engine,canFocus,onEngineChange]);
-
   useEffect(()=>{
     if (isAndroidStudio) return;
     const request = new AbortController();
@@ -50,6 +46,8 @@ export function Step2_InstrumentSelector({
       .then(response=>response.ok?response.json():null)
       .then(models=>{
         if(request.signal.aborted)return;
+        setPianoReady(models?.piano===true);
+        setDemucsReady(models?.demucs===true);
         setMuscriptorReady(models?.muscriptor===true);
         setKlangioReady(models?.klangio===true);
       })
@@ -60,6 +58,7 @@ export function Step2_InstrumentSelector({
   // Filter instruments by search
   const filteredFamilies: Record<string, typeof INSTRUMENTS[number][]> = {};
   for (const [family, instruments] of Object.entries(families)) {
+    if(mode==='arrangement' && instruments.every(i=>i.synthType==='drum'))continue;
     const filtered = instruments.filter((inst) =>
       inst.name.toLowerCase().includes(search.toLowerCase()) ||
       inst.family.toLowerCase().includes(search.toLowerCase())
@@ -70,7 +69,6 @@ export function Step2_InstrumentSelector({
   }
 
   const handleSelect = (id: string) => {
-    setSelectedId(id);
     onInstrumentSelected(id);
   };
 
@@ -78,15 +76,16 @@ export function Step2_InstrumentSelector({
     <div className="flex flex-col items-center justify-center min-h-[500px]">
       <div className="max-w-4xl w-full">
         <div className="flex flex-col gap-6 mb-8">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold mb-2">Choose Your Instrument</h2>
+          {mode!=='chords' && <><div className="text-center">
+            <h2 className="text-2xl font-bold mb-2">{mode==='arrangement'?'Arrange for your instrument':'Which part do you want to hear?'}</h2>
             <p className="text-[#94a3b8] text-sm">
-              Choose the playback sound and notation.{!isAndroidStudio && ' Some models also use this selection to focus detection.'}
+              {mode==='arrangement'?'The melody comes from the full recording. Your choice sets the range, voicing and written pitch.':
+                engine==='ensemble'?'Choose the instrument to listen for in the recording.':'Choose the playback sound and notation.'}
             </p>
           </div>
 
           {/* Full Band featured card */}
-          <div className="rounded-xl border-2 border-[#10b981] bg-[#10b981]/10 p-4 flex flex-wrap items-center gap-4">
+          {mode==='exact' && <div className="rounded-xl border-2 border-[#10b981] bg-[#10b981]/10 p-4 flex flex-wrap items-center gap-4">
             <div className="w-12 h-12 rounded-full bg-[#10b981] flex items-center justify-center text-[#090a0f] font-bold text-lg">
               🎵
             </div>
@@ -109,7 +108,7 @@ export function Step2_InstrumentSelector({
             >
               {fullBand ? 'Enabled' : 'Enable'}
             </button>
-          </div>
+          </div>}
 
           {/* Search */}
           <div className="relative">
@@ -150,7 +149,7 @@ export function Step2_InstrumentSelector({
                   </span>
                 </div>
                 {instruments.map((inst) => {
-                  const isSelected = selectedId === inst.id;
+                  const isSelected = currentInstrument === inst.id;
                   return (
                     <button
                       key={inst.id}
@@ -169,27 +168,30 @@ export function Step2_InstrumentSelector({
               </React.Fragment>
             ))}
           </div>
+          </>}
+          {mode==='chords' && <div className="text-center"><h2>Chord progression</h2>
+            <p className="muted">Detect harmony across the recording and play the chords in time.</p></div>}
         </div>
 
         <div className="mt-8 flex flex-wrap items-start justify-between gap-4">
-          {isAndroidStudio ? <p className="muted text-sm">Basic Pitch analyzes the recording on this device.</p> : <div className="flex max-w-lg flex-col items-start gap-2">
+          {mode!=='exact'?<p className="muted text-sm">{mode==='arrangement'?'Full recording · Adapted for '+INSTRUMENTS.find(i=>i.id===currentInstrument)?.name:'Full recording · Chord chart'}</p>:isAndroidStudio ? <p className="muted text-sm">Basic Pitch analyzes the recording on this device.</p> : <div className="flex max-w-lg flex-col items-start gap-2">
             <label htmlFor="transcription-engine" className="text-sm font-semibold">Transcription model</label>
             <select id="transcription-engine" aria-describedby="transcription-engine-help" value={engine}
               onChange={e => onEngineChange(e.target.value as TranscriptionEngine)}>
               {Object.entries(TRANSCRIPTION_ENGINES).map(([id, label])=>{
-                if(id==='ensemble' && !canFocus)return null;
-                const unavailable=id==='muscriptor' && !muscriptorReady || id==='klangio' && !klangioReady;
-                const pianoOnly=id==='klangio' && !unavailable && !klangioEligible;
-                return <option key={id} value={id} disabled={unavailable||pianoOnly}>
-                  {label}{unavailable?' (setup required)':pianoOnly?' (Exact or Arrangement piano only)':''}
-                </option>;
+                if(id==='muscriptor' && !muscriptorReady || id==='klangio' && !klangioEligible ||
+                   id==='demucs' && !demucsReady || id==='piano' && !pianoReady)return null;
+                return <option key={id} value={id}>{label}</option>;
               })}
             </select>
             <p id="transcription-engine-help" className="muted text-sm">
-              {engine === 'auto' && 'Uses High-resolution piano for Exact with an acoustic or upright piano. Other settings use Basic Pitch on the full mix.'}
+              {fullBand && 'Choosing Instrument in ensemble turns off Full Band. '}
+              {engine === 'auto' && 'Selects a local engine for your settings.'}
               {engine === 'piano' && 'Detects individual notes and their timing in piano recordings.'}
               {engine === 'native' && 'Local 88-key analysis. Exact piano checks for strong bass interference automatically.'}
-              {engine === 'ensemble' && 'Rechecks piano attacks and decay against the mix. Some other instruments may remain. Very low or sustained piano notes may be missed.'}
+              {engine === 'ensemble' && (isExactPiano(mode,currentInstrument,fullBand)
+                ? 'Piano focus checks attacks and decay. Some low or sustained notes may be missed.'
+                : 'Tracks '+INSTRUMENTS.find(i=>i.id===currentInstrument)?.name+' in the mix. Similar instruments may overlap.')}
               {engine === 'demucs' && 'Uses locally available Demucs weights to separate parts before note detection. Demucs has no dedicated saxophone track.'}
               {engine === 'basic' && 'Detects notes from the full recording without separating instruments.'}
               {engine === 'muscriptor' && 'Uses locally cached MuScriptor Small weights.'}
@@ -199,18 +201,6 @@ export function Step2_InstrumentSelector({
               <input type="checkbox" className="mt-1" checked={cloudConsent} onChange={e=>onCloudConsentChange(e.target.checked)}/>
               <span>I agree to send this recording to Klangio for transcription. This may incur charges on the configured account.</span>
             </label>}
-            {!muscriptorReady && <details className="muted text-sm">
-              <summary>MuScriptor Small setup</summary>
-              <p>Request access on <a href="https://huggingface.co/MuScriptor/muscriptor-small"
-                target="_blank" rel="noreferrer" className="underline">Hugging Face</a> and follow the local model setup in the project README. Reopen setup after installing the model.</p>
-            </details>}
-            <details className="muted text-sm">
-              <summary>Optional services</summary>
-              <ul className="list-disc pl-5">
-                <li><a href="https://api-dashboard.klang.io/" target="_blank" rel="noreferrer" className="underline">Klangio API dashboard</a></li>
-                <li><a href="mailto:hello@songscription.ai?subject=Transcription%20API%20access" className="underline">Ask SongScription about API access</a></li>
-              </ul>
-            </details>
           </div>}
           <button
             onClick={onNext}

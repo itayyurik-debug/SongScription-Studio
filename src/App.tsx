@@ -36,10 +36,15 @@ export default function App(){
   const [mode,setMode]=useState<Mode>('exact');
   const [buffer,setBuffer]=useState<AudioBuffer>();
   const [title,setTitle]=useState('');
-  const [instrument,setInstrument]=useState('acoustic-piano');
-  const [engine,setEngine]=useState<TranscriptionEngine>('auto');
+  const [targets,setTargets]=useState<Record<Mode,string>>({exact:'acoustic-piano',arrangement:'acoustic-piano',chords:'acoustic-piano'});
+  const instrument=targets[mode];
+  function setInstrument(id:string){setTargets(previous=>({...previous,[mode]:id}))}
+  const [preferredEngine,setEngine]=useState<TranscriptionEngine>(isAndroidStudio?'auto':'ensemble');
   const [cloudConsent,setCloudConsent]=useState(false);
-  const [band,setBand]=useState(false);
+  const [bandPreference,setBand]=useState(false);
+  const band=mode==='exact' && bandPreference;
+  const engine=mode==='arrangement'?'native':mode==='chords'?'auto':
+    preferredEngine==='ensemble' && band?'auto':preferredEngine;
   const [changes,setChanges]=useState<Change[]>([detect()]);
   const [editingAt,setEditingAt]=useState<number>();
   const [song,setSong]=useState<SongAnalysis>();
@@ -126,7 +131,7 @@ export default function App(){
     }
     setBusy(true); setProgress({percent:0,currentStep:'Preparing the recording'});
     try {
-      const resp=await fetch('/api/transcribe',{method:'POST',signal,headers,body:await waveFile(buffer,activeEngine==='demucs')});
+      const resp=await fetch('/api/transcribe',{method:'POST',signal,headers,body:await waveFile(buffer,['demucs','ensemble','native'].includes(activeEngine))});
       const job=await resp.json();
       if(!resp.ok || !job.jobId) throw Error(job.error || 'Unable to start transcription.');
       while(!signal.aborted){
@@ -169,7 +174,14 @@ export default function App(){
       {step===3 && buffer && <div className="setup">
         <Timeline changes={changes} setChanges={setChanges} duration={buffer.duration} editingAt={editingAt}/>
         <Step2_InstrumentSelector onInstrumentSelected={id=>{setInstrument(id);setCloudConsent(false)}} currentInstrument={instrument}
-          engine={engine} onEngineChange={id=>{setEngine(id);setCloudConsent(false)}} fullBand={band}
+          engine={engine} onEngineChange={id=>{
+            if(id==='ensemble'){
+              setMode('exact');
+              setBand(false);
+            }
+            setEngine(id);
+            setCloudConsent(false);
+          }} fullBand={band}
           onToggleFullBand={enabled=>{setBand(enabled);setCloudConsent(false)}} onNext={transcribe} mode={mode}
           cloudConsent={cloudConsent} onCloudConsentChange={setCloudConsent}/>
       </div>}

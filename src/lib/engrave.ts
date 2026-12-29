@@ -77,7 +77,7 @@ function leadHarmonies(bar:Measure, chords:Measure['chords']){
 }
 
 function prepare(bar:Measure, notes:Note[], clefs:string[], shift:number, lead=false){
-  const parts=clefs.map(clef=>notation(bar,notes.filter(n=>clefs.length===1 || trebleStaff(n)===(clef==='treble')),lead));
+  const parts=clefs.map(clef=>notation(bar,notes.filter(n=>clefs.length===1 || trebleStaff(n)===(clef==='treble')),lead && !notes.some(n=>n.part==='accompaniment' && n.pitch>55)));
   const count=Math.max(...parts.map(part=>part.length));
   const key=signature(bar,shift);
   const spelling=key.includes('b')||key==='F'?flat:sharp;

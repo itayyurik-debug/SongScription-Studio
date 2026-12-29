@@ -22,7 +22,7 @@ export function Step3_TranscriptionMode({ onStart }: { onStart: (mode: Mode) => 
         </div>
         <div className="mode-text">
           <span><AudioLines size={19}/> {MODE_LABELS.exact} <ArrowRight size={18}/></span>
-          <p>Keep every detected note and its timing to study a performance, including solos and variations.</p>
+          <p>Follow one instrument in the recording, including its rests, solos and variations.</p>
           <small>Sheet music · Piano roll · MIDI</small>
         </div>
       </button>
@@ -40,13 +40,13 @@ export function Step3_TranscriptionMode({ onStart }: { onStart: (mode: Mode) => 
         </div>
         <div className="mode-text">
           <span><Music2 size={19}/> {MODE_LABELS.arrangement} <ArrowRight size={18}/></span>
-          <p>Play the lead melody and simplified accompaniment together in one score.</p>
+          <p>Adapt the whole ensemble for your instrument. Play melody and backing on piano or a single line on a wind instrument.</p>
           <small>Sheet music · Song order · MIDI</small>
         </div>
       </button>
       <button className="mode-card chart-choice" onClick={() => onStart('chords')}>
         <div className="preview chart-preview" aria-hidden="true">
-          <div className="chart-preview-order"><b>A <sup>×2</sup></b><b>B</b><b>A</b></div>
+          <div className="chart-preview-order"><b>1–8 <sup>×2</sup></b><b>17–24</b></div>
           <div className="chart-preview-bars">{['Dm', 'G', 'C', 'Am'].map(chord => <i key={chord}>{chord}</i>)}</div>
         </div>
         <div className="mode-text">

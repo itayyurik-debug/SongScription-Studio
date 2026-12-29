@@ -23,7 +23,7 @@ export default function ChordChartView({analysis,now=0,seek,compact=true}:{
   if(!data || !analysis)return null;
   const current=analysis.sections.find(s=>now>=s.startTime && now<s.endTime);
   return <div className="chart">
-    <div className="line"><h2>Song order</h2>
+    <div className="line"><h2>Chord progression</h2>
       <button className="secondary" onClick={()=>setExpanded(!expanded)}>{expanded?'Fold repeats':'Expand all'}</button></div>
     <SongOrder order={data.order} now={now} seek={seek}/>
     {data.groups.map(visits=>{
@@ -41,7 +41,8 @@ export default function ChordChartView({analysis,now=0,seek,compact=true}:{
           <button key={m.id} className={now>=m.startTime && now<m.endTime?'active':''}
             onClick={()=>seek?.(m.startTime)} title={timing(m)}>
             <small>{m.index+1} {changes.has(m) && <span>{timing(m)}</span>}</small>
-            <strong>{symbols(m)}</strong>
+            <strong>{m.chords.length?m.chords.map(c=><span key={c.id}
+              style={{color:now>=c.startTime && now<c.endTime?'#59e8bd':undefined,marginRight:7}}>{c.symbol}</span>):symbols(m)}</strong>
             <span className="beat-row">{m.beats?.map((s,j)=><i key={j} className={!j || s!==m.beats?.[j-1]?'attack':''}/>)}</span>
           </button>)}</div>
       </section>

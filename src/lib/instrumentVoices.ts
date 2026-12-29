@@ -32,6 +32,7 @@ export type SampleEvent = {
 };
 
 export type SampleCommand =
+  | { type: 'mix'; score: number; chords: boolean }
   | { type: 'load'; bank: ArrayBuffer }
   | { type: 'play'; program: number; bank: number; bend: number; events: SampleEvent[] }
   | { type: 'stop' };

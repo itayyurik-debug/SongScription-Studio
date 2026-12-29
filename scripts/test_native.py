@@ -9,6 +9,21 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_analysis_preserves_opposite_polarity_audio(self):
+        from transcribe_ai import analysis_mix
+        left=np.sin(np.arange(1000)*.1).astype('f')
+        stereo=np.column_stack([left,-left])
+        np.testing.assert_allclose(analysis_mix(stereo),left)
+        np.testing.assert_allclose(stereo[:,1],-left)
+
+    def test_reed_silence_and_phrase_support(self):
+        from ensemble import track,check_phrases
+        from notes import note_event
+        self.assertFalse(track(np.zeros(22050,'f'),'alto-sax',{},lambda *_:None))
+        events=[note_event(65,1,1.1,.9),note_event(65,12,12.6,.9),note_event(64,13,14,.9)]
+        keep=check_phrases(events,np.zeros((1500,2)),np.array([64,65]),.04)
+        self.assertEqual([n['startTime'] for n in keep],[12,13])
+
     def test_checked_tail_needs_sound_and_stops_before_reattack(self):
         from piano_focus import check_releases
         from notes import note_event

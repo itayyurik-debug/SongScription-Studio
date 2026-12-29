@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
+import {getInstrument} from './src/lib/musicTheory';
 import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import react from '@vitejs/plugin-react';
@@ -132,11 +133,12 @@ async function readLinkRequest(req: IncomingMessage): Promise<{url?: unknown} | 
 }
 
 function modelAvailability() {
-  return new Promise<{muscriptor: boolean; klangio: boolean}>(resolve => {
+  return new Promise<{muscriptor: boolean; klangio: boolean; piano:boolean; demucs:boolean}>(resolve => {
     execFile(process.env.STUDIO_PYTHON || 'python', [
-      '-c', 'from transcription_models import muscriptor_weights; print(int(muscriptor_weights() is not None))',
+      '-c', 'from transcription_models import muscriptor_weights, piano_weights, demucs_weights; print(*(int(f() is not None) for f in (muscriptor_weights,piano_weights,demucs_weights)))',
     ], {cwd:path.resolve('scripts'),timeout:5000,windowsHide:true}, (error, stdout) => {
-      resolve({muscriptor:!error && stdout.trim()==='1',klangio:klangioEnabled()});
+      const [muscriptor,piano,demucs]=error?[]:stdout.trim().split(' ');
+      resolve({muscriptor:muscriptor==='1',piano:piano==='1',demucs:demucs==='1',klangio:klangioEnabled()});
     });
   });
 }
@@ -227,7 +229,7 @@ function installApi(server: Pick<import('vite').ViteDevServer, 'middlewares'>) {
           const worker = spawn(process.env.STUDIO_PYTHON || 'python', [
             'scripts/transcribe_ai.py', file, jobId, JOBS_DIR,
             String(fullBand), mode, options,
-            JSON.stringify({engine, instrument, cloudConsent:!!klangioModel, klangioModel}),
+            JSON.stringify({engine, instrument, profile:getInstrument(instrument), cloudConsent:!!klangioModel, klangioModel}),
           ], {stdio:['ignore','ignore','pipe'], windowsHide:true, timeout:transcriptionTimeout(resolvedEngine)});
           let logs = '';
           worker.stderr.on('data', chunk => { logs = (logs + chunk).slice(-2000); });

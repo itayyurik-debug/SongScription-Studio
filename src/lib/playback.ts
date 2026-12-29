@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SongAnalysis } from '../types';
+import {chordEvents} from './chordPlayback';
 import { loadSamplePlayer, samplePreset, scheduleClick, type SampleCommand, type SampleEvent } from './instrumentVoices';
 
 let position = 0;
@@ -24,6 +25,16 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
   const currentMix = useRef(mix);
   const [volume, setVolume] = useState(.75);
   const [click, setClick] = useState(false);
+  const [chords,setChords]=useState(song.mode==='chords');
+  const guide=useRef(chords);
+  function updateMixer(){
+    player.current?.port.postMessage({type:'mix',score:currentMix.current,chords:guide.current} satisfies SampleCommand);
+  }
+  function toggleChords(){
+    guide.current=!guide.current;
+    setChords(guide.current);
+    updateMixer();
+  }
   const [muted, setMuted] = useState<string[]>([]);
   const [solo, setSolo] = useState('');
   const [revision, refresh] = useState(0);
@@ -50,6 +61,11 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
 
   function setMix(value: number) {
     currentMix.current = value;
+    if(song.mode==='chords'){
+      guide.current=value>0;
+      setChords(guide.current);
+    }
+    updateMixer();
     updateMix(value);
   }
 
@@ -115,7 +131,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
     scoreLimiter.attack.value = .003;
     scoreLimiter.release.value = .12;
     score.gain.value = mix;
-    scoreLimiter.connect(score).connect(bus);
+    score.connect(scoreLimiter).connect(bus);
     bus.gain.value = volume;
     bus.connect(ctx.destination);
     original.gain.value = 1 - mix;
@@ -134,7 +150,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
       const shift = Math.round(transpose);
       const bend = Math.round(8192 + (transpose - shift) * 4096);
       const drums = instrument === 'drum-kit';
-      const events: SampleEvent[] = [];
+      const events: SampleEvent[] = chordEvents(song.chords,sampleOffset,sampleStart,rate,shift);
       for (const note of song.notes) {
         if (note.endTime <= sampleOffset || !Number.isFinite(note.pitch) || note.velocity <= 0) continue;
         const channel = note.pitch < 48 ? 0 : note.pitch < 65 ? 1 : 2;
@@ -156,6 +172,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
       connectedSamples = samples;
       samples.connect(scoreLimiter);
       samples.port.postMessage({type: 'play', ...samplePreset(instrument), bend, events} satisfies SampleCommand);
+      updateMixer();
     }
     attachSamples.current = samples => attachSampleRun(samples, Math.max(start, ctx.currentTime + .035));
     if (player.current) attachSampleRun(player.current);
@@ -176,7 +193,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
         if (tap.isClick ? !click : muted.includes('Attacks') || (solo && solo !== 'Attacks')) continue;
         const at = Math.max(ctx.currentTime, start + (tap.time - offset) / rate);
         const end = Math.max(at + .016, start + (tap.time + tap.duration - offset) / rate);
-        scheduleClick(ctx, tap.isClick ? bus : scoreLimiter, tap.isClick ? tap.hz : tap.hz * rate, tap.volume, at, end);
+        scheduleClick(ctx, tap.isClick ? bus : score, tap.isClick ? tap.hz : tap.hz * rate, tap.volume, at, end);
       }
     }
 
@@ -197,7 +214,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
   }, [song, taps, audio, instrument, running, loading, rate, revision, click, muted, solo]);
 
   return {
-    time, running: running && !loading, loading, playbackError, toggle, stop, seek,
+    time, running: running && !loading, loading, playbackError, toggle, stop, seek, chords, toggleChords,
     rate, setRate, mix, setMix, volume, setVolume, click, setClick, muted, setMuted, solo, setSolo,
   };
 }

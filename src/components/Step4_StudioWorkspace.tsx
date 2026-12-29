@@ -1,9 +1,10 @@
 import {useMemo, useState} from 'react';
 import {Play, Pause, Square, Timer, Volume2, Music2, AudioLines, LoaderCircle} from 'lucide-react';
 import {usePlayer} from '../lib/playback';
+import {progressionNotes} from '../lib/chordPlayback';
 import {CHART_METERS,changePoints,chart,fmt,leadPlaybackNotes,rebarChart,timing,type ChartMeter} from '../lib/chart';
 import {applyLeadForm} from '../lib/leadForm';
-import {getInstrument, INSTRUMENTS, saxLeadPart, saxMidiProgram} from '../lib/musicTheory';
+import {getInstrument, INSTRUMENTS, saxLeadPart} from '../lib/musicTheory';
 import {generateMidiBytes} from '../lib/midiExport';
 import {samplePreset} from '../lib/instrumentVoices';
 import type {SongAnalysis, ViewTab} from '../types';
@@ -17,7 +18,8 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
   analysis:SongAnalysis;audioBuffer:AudioBuffer; instrumentId:string;
   onInstrumentChange:(id:string)=>void;editAt?:(at:number)=>void;
 }){
-  const [tab,setTab]=useState<ViewTab>('leadSheet');
+  const progression=song.mode==='chords';
+  const [tab,setTab]=useState<ViewTab>(progression?'chordChart':'leadSheet');
   const [written,setWritten]=useState(true);
   const [allBars,setAllBars]=useState(false);
   const [expanded,setExpanded]=useState(false);
@@ -26,15 +28,17 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
   const [formText,setFormText]=useState('');
   const [formError,setFormError]=useState('');
   const [pdfStatus,setPdfStatus]=useState('');
-  const score=useMemo(()=>saxLeadPart(song,instrumentId),[song,instrumentId]);
-  const sax=score!==song;
-  const leadSheet=useMemo(()=>sax?{...score,sections:song.sections,leadNotes:score.notes}:song,[sax,score,song]);
+  const score=useMemo(()=>progression?{...song,notes:progressionNotes(song.chords)}:
+    saxLeadPart(song,instrumentId),[song,progression,instrumentId]);
+  const adapted=score!==song;
+  const leadSheet=score;
   const chartMeters=useMemo(()=>rebarChart(leadSheet,chartMeter),[leadSheet,chartMeter]);
   const chartScore=useMemo(()=>applyLeadForm(chartMeters,formText),[chartMeters,formText]);
   const leadPlayback=useMemo(()=>({
     ...chartScore,notes:leadPlaybackNotes(chartScore,expanded,instrumentId),fullBand:false,
   }),[chartScore,expanded,instrumentId]);
-  const p=usePlayer(tab==='leadSheet'?leadPlayback:score,audioBuffer,instrumentId);
+  const chordTrack=useMemo(()=>({...chartScore,notes:[],fullBand:false}),[chartScore]);
+  const p=usePlayer(progression?chordTrack:tab==='leadSheet'?leadPlayback:score,audioBuffer,instrumentId);
   const bars=useMemo(()=>song.sections.flatMap(s=>s.measures),[song]);
   const changes=useMemo(()=>changePoints(bars),[bars]);
   const form=useMemo(()=>chart(chartScore,!expanded).order,[chartScore,expanded]);
@@ -42,14 +46,14 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
   const name=song.title;
   const downloadScore=()=>{
     const bytes=generateMidiBytes(score.notes,[],score.bpm,score.timeSignature,
-      isAndroidStudio?{program:samplePreset(instrumentId).program}:sax?{program:saxMidiProgram(instrumentId)}:{});
-    downloadBlob(new Blob([Uint8Array.from(bytes)],{type:'audio/midi'}),name+(sax?' - Sax':'')+'.mid');
+      {program:samplePreset(instrumentId).program});
+    downloadBlob(new Blob([Uint8Array.from(bytes)],{type:'audio/midi'}),name+(adapted?' - '+instrumentId:'')+'.mid');
   };
   return <div className="studio">
     <div className="line">
-      <div><h2>{name}</h2><small>{sax && 'Estimated sax lead · '}{song.engine && song.engine+' · '}{score.notes.length} notes · {bars.length} bars</small></div>
+      <div><h2>{name}</h2><small>{progression?'Chord Progression · '+song.chords.filter(c=>c.root).length+' chords':(song.engine?song.engine+' · ':'')+score.notes.length+' notes'} · {bars.length} bars</small></div>
       <div className="exports">
-        {(sax || isAndroidStudio)?<button onClick={downloadScore}>MIDI</button>:
+        {(adapted || isAndroidStudio)?<button onClick={downloadScore}>MIDI</button>:
           <a href={'/api/midi/'+song.id} download={name+'.mid'}>MIDI</a>}
         <button onClick={()=>exportMusicXML(score,name+'.musicxml',written?-Number(getInstrument(instrumentId)?.transposition||0):0)}>MusicXML</button>
         {tab==='leadSheet'?<button disabled={pdfStatus==='Preparing PDF…'} onClick={async()=>{
@@ -66,7 +70,7 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
     </div>
     {pdfStatus && <small role="status">{pdfStatus}</small>}
     {song.engineWarning && <p className="muted" role="status">{song.engineWarning}</p>}
-    {!song.notes.length && <p role="alert">No clear pitched notes detected. Try a cleaner recording or a single instrument.</p>}
+    {!score.notes.length && <p role="alert">{progression?'No clear chords detected.':'No clear pitched notes detected. Try a cleaner recording or a single instrument.'}</p>}
     {bar && <details className="settings">
       <summary>Bar {bar.index+1} · {timing(bar)} <span>Change map · {changes.length} {changes.length===1?'point':'points'}</span></summary>
       <p className="muted">{editAt?'Select a row to listen or edit the settings from that point.':'Select a bar to jump to that point.'}</p>
@@ -78,14 +82,14 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
         {allBars?'Show change points':'Show all bars'}
       </button>}
     </details>}
-    <div className="line">
+    {!progression && <div className="line">
       <div className="tabs">{(['leadSheet','sheetMusic','pianoRoll','chordChart'] as const).map((t,i)=>
         <button key={t} className={tab===t?'active':''} aria-pressed={tab===t} onClick={()=>setTab(t)}>{['Lead sheet','Sheet music','Piano roll','Chord grid'][i]}</button>)}</div>
       <select aria-label="Instrument" value={instrumentId} onChange={e=>onInstrumentChange(e.target.value)}>
-        {INSTRUMENTS.map(inst=><option key={inst.id} value={inst.id}>{inst.name}</option>)}
+        {INSTRUMENTS.filter(inst=>song.mode!=='arrangement'||inst.synthType!=='drum').map(inst=><option key={inst.id} value={inst.id}>{inst.name}</option>)}
       </select>
       {!!getInstrument(instrumentId)?.transposition && <button className="secondary" onClick={()=>setWritten(!written)}>{written?'Written pitch':'Concert pitch'}</button>}
-    </div>
+    </div>}
     {(tab==='leadSheet'||tab==='chordChart') && <>
       <section className="form-overview" aria-label="Chart layout">
         <div className="line">
@@ -157,6 +161,10 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
           <button aria-pressed={p.mix===0} onClick={()=>p.setMix(0)}><AudioLines size={16}/>Original</button>
         </div>
         <button className={p.mix===.5?'active secondary':'secondary'} aria-pressed={p.mix===.5} onClick={()=>p.setMix(.5)}>Both</button>
+        <button className={p.chords?'active secondary':'secondary'} aria-pressed={p.chords}
+          title={p.chords?'Mute detected chords':'Play detected chords on piano'}
+          disabled={!song.chords.some(c=>!!c.root && c.symbol!=='N.C.')}
+          onClick={p.toggleChords}>Chords</button>
         <label>Mix <input type="range" min={0} max={1} step=".05" value={p.mix} onChange={e=>p.setMix(+e.target.value)}/></label>
         <label><Volume2 size={16}/><input aria-label="Volume" type="range" min={0} max={1} step=".05" value={p.volume} onChange={e=>p.setVolume(+e.target.value)}/></label>
       </div>

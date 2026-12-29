@@ -344,6 +344,38 @@ def local_notes(original, sr, y, settings, progress, folder):
     return result
 
 
+def analysis_mix(original):
+    mix=original.mean(axis=1)
+    if original.shape[1]>1:
+        rms=np.einsum('ij,ij->j',original,original)
+        loudest=int(rms.argmax())
+        # A polarity reversal in one channel can cancel a centered instrument.
+        if np.dot(mix,mix)<.08*rms[loudest]:
+            mix=original[:,loudest].copy()
+    return mix
+
+
+def harmonic_audio(y):
+    """Soften broadband percussion for arrangement, with bounded working memory."""
+    from scipy.signal import stft, istft
+    from scipy.ndimage import median_filter
+    size=2048
+    out=np.empty_like(y)
+    chunk=512*512
+    for start in range(0,len(y),chunk):
+        a=max(0,start-8192)
+        b=min(len(y),start+chunk+8192)
+        _,_,spec=stft(y[a:b],nperseg=size,noverlap=1536)
+        mag=abs(spec)
+        sustained=median_filter(mag,size=(1,9))
+        transient=median_filter(mag,size=(15,1))
+        spec*=sustained**2/(sustained**2+transient**2+1e-10)
+        _,signal=istft(spec,nperseg=size,noverlap=1536)
+        length=min(chunk,len(y)-start)
+        out[start:start+length]=signal[start-a:start-a+length]
+    return out
+
+
 def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', settings="{}"):
     dest = Path(folder)
     dest.mkdir(parents=True, exist_ok=True)
@@ -358,7 +390,7 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
     try:
         progress(5, "Reading audio")
         original, sr = sf.read(audio, dtype="float32", always_2d=True)
-        y = original.mean(axis=1)
+        y = analysis_mix(original)
         if sr != SR:
             from scipy.signal import resample_poly
             from math import gcd
@@ -374,7 +406,16 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         if model_settings.get("engine", "auto") == "auto" and (band == "true" or mode != "exact"):
             model_settings["instrument"] = ""
         cloud = model_settings.get("engine") == "klangio"
-        if cloud:
+        target = model_settings.get("instrument","")
+        isolated = (model_settings.get("engine")=="ensemble" and mode=="exact" and band!="true"
+                    and target not in ("","piano","acoustic-piano","upright-piano"))
+        if isolated:
+            from ensemble import track
+            profile = model_settings.get("profile") or {}
+            notes = track(y,target,profile,progress)
+            engine = "Ensemble · "+profile.get("name",target)
+            warning = None if notes else "No clear part detected for this instrument."
+        elif cloud:
             model = KLANGIO_MODELS.get(mode)
             if band == "true" or model is None or model_settings.get("instrument") not in (
                     "acoustic-piano", "upright-piano"):
@@ -384,7 +425,13 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
             notes, engine, warning = transcribe_piano(audio, len(original) / sr,
                                                      model_settings.get("cloudConsent"), progress, model)
         else:
-            notes, engine, warning = local_notes(original, sr, y, model_settings, progress, dest)
+            pitched=harmonic_audio(y) if mode=="arrangement" else y
+            notes, engine, warning = local_notes(original, sr, pitched, model_settings, progress, dest)
+            if mode=="arrangement" and needs_focus(notes):
+                notes=[n for n in notes if n['pitch']>=32 and n['duration']>=.065]
+                melody_candidates=piano_line(notes)
+            else:
+                melody_candidates=None
         focus = (mode=="exact" and band!="true" and not cloud and
                  model_settings.get("instrument") in ("piano","acoustic-piano","upright-piano") and
                  (model_settings.get("engine")=="ensemble" or
@@ -392,20 +439,20 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         if focus:
             progress(68,"Checking piano attacks against the mix")
             filtered = piano_events(y,notes)
-            if filtered:
-                notes = filtered
-                engine += " · Piano focus"
-            else:
-                focus = False
-                warning = "Could not isolate piano attacks. Showing full detection."
+            notes = filtered
+            engine += " · Piano focus"
+            if not filtered:
+                warning = "No clear piano attacks detected."
         progress(70, "Matching chords and measures")
-        harmony_notes = notes
+        harmony_notes = [] if isolated else notes
         if engine.startswith(("Demucs", "MuScriptor")):
             harmony_notes, _ = extract_notes(y, lambda *_: None)
         key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
         if mode == "arrangement" and not cloud:
             progress(80, "Arranging the melody and accompaniment")
-        melody = piano_line(notes) if focus else select_melody(attack_groups(notes))
+        melody = (piano_line(notes) if focus else
+                  melody_candidates if mode=="arrangement" and not cloud and melody_candidates else
+                  select_melody(attack_groups(notes)))
         if focus and not melody:
             melody = select_melody(attack_groups(notes))
         lead = lead_notes(notes, melody, measures)

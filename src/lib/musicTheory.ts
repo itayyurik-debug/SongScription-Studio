@@ -319,7 +319,10 @@ export function saxMidiProgram(id: string): number | undefined {
 
 export function saxLeadPart(song: SongAnalysis, instrumentId: string): SongAnalysis {
   const instrument = getInstrument(instrumentId);
-  if (instrument?.synthType !== 'sax') return song;
+  if(!instrument || song.mode==='chords')return song;
+  const arrange=song.mode==='arrangement';
+  if(!arrange && instrument.synthType!=='sax')return song;
+  if(arrange && instrument.clef==='percussion')return song;
 
   const {low, high} = instrument.range;
   const candidates = (song.leadNotes ?? song.notes.filter(note => note.part !== 'accompaniment'))
@@ -341,7 +344,7 @@ export function saxLeadPart(song: SongAnalysis, instrumentId: string): SongAnaly
   }
 
   const notes: Note[] = [];
-  const playable = candidates.filter(note => inRange(note.pitch + octave))
+  const playable = candidates.filter(note => arrange || inRange(note.pitch + octave))
     .sort((a, b) => a.startTime - b.startTime || weight(b) - weight(a));
   for (const note of playable) {
     const previous = notes[notes.length - 1];
@@ -356,16 +359,33 @@ export function saxLeadPart(song: SongAnalysis, instrumentId: string): SongAnaly
         previous.duration = previous.endTime - previous.startTime;
       }
     }
-    const pitch = note.pitch + octave;
+    let pitch = note.pitch + octave;
+    if(arrange){
+      while(pitch<low)pitch+=12;
+      while(pitch>high)pitch-=12;
+      if(previous && Math.abs(previous.pitch-pitch)>11){
+        const alt=pitch+12*Math.sign(previous.pitch-pitch);
+        if(inRange(alt) && Math.abs(alt-previous.pitch)<Math.abs(pitch-previous.pitch))pitch=alt;
+      }
+    }
     notes.push({...note, pitch, name: midiToNoteName(pitch), frequency: midiToFreq(pitch), part: 'melody'});
   }
 
+  const leadNotes=notes.slice();
+  if(arrange && (instrument.clef==='grand'||instrument.synthType==='guitar'||instrument.id==='harp')){
+    const used=new Set(notes.map(n=>n.id));
+    for(const n of song.notes){
+      if(used.has(n.id)||n.part!=='accompaniment'||!inRange(n.pitch))continue;
+      notes.push({...n});
+    }
+    notes.sort((a,b)=>a.startTime-b.startTime);
+  }
   let cursor = 0;
   const sections = song.sections.map(section => ({...section, measures: section.measures.map(bar => {
     while (cursor < notes.length && notes[cursor].endTime <= bar.startTime) cursor++;
     let end = cursor;
     while (end < notes.length && notes[end].startTime < bar.endTime) end++;
-    return {...bar, chords: [], notes: notes.slice(cursor, end)};
+    return {...bar, notes: notes.slice(cursor, end)};
   })}));
-  return {...song, notes, chords: [], sections, onsets: [], fullBand: false};
+  return {...song, notes, leadNotes, sections, onsets: [], fullBand: false};
 }

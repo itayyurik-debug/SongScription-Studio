@@ -75,10 +75,10 @@ export const MODE_LABELS: Record<Mode, string> = {
 };
 
 export const TRANSCRIPTION_ENGINES = {
+  ensemble: 'Instrument in ensemble',
   auto: 'Automatic',
   piano: 'High-resolution piano',
   native: 'Studio Piano DSP (experimental)',
-  ensemble: 'Piano in ensemble (experimental)',
   klangio: 'Klangio Piano (cloud)',
   muscriptor: 'MuScriptor Small',
   demucs: 'Demucs stem separation',

@@ -57,7 +57,8 @@ export function exportMusicXML(song:SongAnalysis, filename='score.musicxml',shif
     return '<measure number="'+(i+1)+'"'+(m.partial?' implicit="yes"':'')+'>'+
       '<attributes><divisions>24</divisions><key><fifths>'+fifths(m,shift)+'</fifths><mode>'+m.scale+'</mode></key>'+
       '<time><beats>'+beats+'</beats><beat-type>'+ts.denominator+'</beat-type></time>'+
-      (i?'':'<clef><sign>G</sign><line>2</line></clef>')+'</attributes>'+
+      (i?'':'<clef><sign>G</sign><line>2</line></clef>'+
+        (shift?'<transpose><chromatic>'+(-shift%12)+'</chromatic><octave-change>'+Math.trunc(-shift/12)+'</octave-change></transpose>':''))+'</attributes>'+
       '<sound tempo="'+m.bpm+'"/>'+xml+'</measure>';
   }).join('');
   const xml='<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1">'+

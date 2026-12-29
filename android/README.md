@@ -1,5 +1,9 @@
 # SongScription Studio for Android
 
+## Next APK release checklist
+
+- [ ] Create an original adaptive launcher icon matching the studio interface. Use the dark navy background, mint-to-cyan waveform and the same clean musical styling as the app header. Check round and square launcher masks and legibility at small sizes before shipping the APK.
+
 The APK bundles the web build, including the app's offline assets. Android System WebView serves the files through an app-local HTTPS origin. The launcher requires Android 8.0 or later with an up-to-date System WebView. Android's document picker opens local audio and chooses where to save exported files.
 
 ## Build on Windows
