@@ -1,8 +1,15 @@
 """Worker for local mono WAV uploads. All public timestamps are in seconds."""
 import json
+import hashlib
+from time import time
+from uuid import uuid4
 import sys
 from time import sleep
 from pathlib import Path
+
+if __name__ == "__main__":
+    import os
+    os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 
 import numpy as np
 import mido
@@ -290,6 +297,50 @@ def trim_chart_tail(y, measures, chords, notes):
     return measures[:count], chart_chords
 
 
+def local_notes(original, sr, y, settings, progress, folder):
+    """Reuse local acoustic events when a user edits the score timeline."""
+    from transcription_models import piano_weights, PIANO_INSTRUMENTS
+    engine = settings.get("engine","auto")
+    if engine == "auto":
+        engine = "piano" if settings.get("instrument") in PIANO_INSTRUMENTS else "basic"
+    if engine not in ("basic","piano","native"):
+        return transcribe(original,sr,y,settings,progress)
+    digest = hashlib.sha256(engine.encode())
+    digest.update(np.ascontiguousarray(y))
+    sources = ["notes.py","transcription_models.py"]
+    if engine == "native":
+        sources.extend(["native_piano.py","piano_spectra.npz"])
+    if engine == "piano":
+        sources.append("piano_transcription.py")
+    for name in sources:
+        digest.update(Path(__file__).with_name(name).read_bytes())
+    if engine == "piano":
+        model = piano_weights()
+        if model is not None:
+            digest.update(str(model.stat().st_mtime_ns).encode())
+    path = folder / ("events-"+digest.hexdigest()+".json")
+    try:
+        files = sorted(folder.glob("events-*.json"),key=lambda f:f.stat().st_mtime,reverse=True)
+        for index, file in enumerate(files):
+            if index>=5 or time()-file.stat().st_mtime>1800:
+                file.unlink(missing_ok=True)
+        if path.is_file():
+            result = json.loads(path.read_text(encoding="utf8"))
+            progress(67,"Reusing detected notes")
+            return result
+    except (OSError,ValueError):
+        pass
+    result = transcribe(original,sr,y,settings,progress)
+    if not result[2] and result[1] != "Spectral":
+        staging = folder / (uuid4().hex+".cache")
+        try:
+            write_json(staging, result)
+            staging.replace(path)
+        except OSError:
+            pass
+    return result
+
+
 def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', settings="{}"):
     dest = Path(folder)
     dest.mkdir(parents=True, exist_ok=True)
@@ -306,8 +357,10 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         original, sr = sf.read(audio, dtype="float32", always_2d=True)
         y = original.mean(axis=1)
         if sr != SR:
-            import librosa
-            y = librosa.resample(y, orig_sr=sr, target_sr=SR)
+            from scipy.signal import resample_poly
+            from math import gcd
+            factor = gcd(sr, SR)
+            y = resample_poly(y, SR // factor, sr // factor)
         if len(y) < SR*.2 or np.max(np.abs(y)) < 1e-5 or not np.isfinite(y).all():
             raise ValueError("Audio is silent or too short. Choose another recording.")
         y /= np.max(np.abs(y))
@@ -328,7 +381,7 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
             notes, engine, warning = transcribe_piano(audio, len(original) / sr,
                                                      model_settings.get("cloudConsent"), progress, model)
         else:
-            notes, engine, warning = transcribe(original, sr, y, model_settings, progress)
+            notes, engine, warning = local_notes(original, sr, y, model_settings, progress, dest)
         progress(70, "Matching chords and measures")
         harmony_notes = notes
         if engine.startswith(("Demucs", "MuScriptor")):

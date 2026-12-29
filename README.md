@@ -1,5 +1,27 @@
 # SongScription Studio
 
+## Experimental desktop piano engine
+
+Select **Studio Piano DSP (experimental)** in the transcription engine menu for a local solo piano recording. The engine runs independently of pretrained transcription models. Automatic selection and the Android package retain their existing engines.
+
+The NumPy/SciPy front end uses two octave-decimated constant-Q filter banks (25 and 62 cycles), residual phase, nonnegative spectral fitting and acoustic release detection. The included spectra come from isolated keys of the bundled GeneralUser GS piano. Velocity is an amplitude estimate. Pedal prediction, neural training and a dedicated score decoder are future work.
+
+Rebuild the calibration on Windows after installing the project dependencies with `npm ci`.
+
+```powershell
+node scripts/calibrate.mjs "$env:TEMP/studio-keys.raw"
+python scripts/native_piano.py "$env:TEMP/studio-keys.raw"
+python -m unittest discover -s scripts -p "test*.py"
+```
+
+Desktop timing edits can reuse local note events for up to 30 minutes. The worker prunes older cache entries on later local runs. Use an aligned piano performance MIDI and Exact analysis JSON files to compare engines.
+
+```powershell
+python scripts/benchmark_piano.py performance.mid first_analysis.json second_analysis.json --ms 50
+```
+
+The benchmark pairs each reference attack with the nearest unused attack of identical pitch within the given tolerance. It reports onset F1 and median absolute errors on matched notes. Check both missed and extra notes. Renderings with the calibration sound bank are development checks and cannot establish general accuracy on acoustic recordings.
+
 On Windows, open `Start Studio.cmd` to launch the installed app in your browser. You can also run `npm.cmd run dev` in PowerShell and follow the local URL printed by Vite. The API runs in both the Vite development and preview servers. Serving only the files in dist will omit the Python worker.
 
 After transcribing an audio file, open **Lead sheet** and press **Play** to hear the displayed melody on the selected instrument. **Expand all** shows each repeat in playback order. **Print score** and the PDF export use the selected layout.

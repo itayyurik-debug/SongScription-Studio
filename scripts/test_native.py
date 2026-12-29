@@ -1,0 +1,49 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import numpy as np
+import native_piano as piano
+from transcribe_ai import local_notes
+
+
+class PianoTests(unittest.TestCase):
+    def test_pitch_and_phase(self):
+        # At A0 the 62-cycle filter needs 2.25 s of real input for a steady phase.
+        time = np.arange(3*piano.RATE)/piano.RATE
+        center = len(time)//(2*piano.HOP)
+        for midi in (21,36,60,69,87,108):
+            hz = 440*2**((midi-69)/12)
+            spectrum,phase = piano.features(np.sin(2*np.pi*(hz+.25)*time))
+            self.assertEqual(int(spectrum[center,1,1:264:3].argmax()),midi-21)
+            self.assertAlmostEqual(float(phase[center,midi-21]),.25,delta=.09)
+
+    def test_calibration(self):
+        with np.load(piano.CALIBRATION) as data:
+            templates = data['spectra']
+        weights = piano.activations(templates,templates)
+        np.testing.assert_array_equal(weights.argmax(axis=1),np.arange(88))
+
+    def test_retrigger_and_silence(self):
+        self.assertFalse(piano.detect(np.zeros(22050),lambda *_:None))
+        w = np.zeros((100,88))
+        w[4:30,39] = 1
+        w[30:40,39] = .3
+        w[40:60,39] = 1
+        w[80:90,39] = .8
+        notes = piano.decode(w,np.zeros_like(w),100*piano.DT)
+        self.assertEqual([n['pitch'] for n in notes],[60]*3)
+        self.assertLess(notes[1]['endTime'],notes[2]['startTime'])
+
+    def test_cache(self):
+        with TemporaryDirectory() as folder, patch('transcribe_ai.transcribe',return_value=([{'pitch':60}],'Studio Piano DSP',None)) as call:
+            y = np.ones(22050,np.float32)
+            def run():
+                return local_notes(y,22050,y,{'engine':'native'},lambda *_:None,Path(folder))
+            run()[0][0]['pitch']=70
+            self.assertEqual(run()[0][0]['pitch'],60)
+            self.assertEqual(call.call_count,1)
+            y[100]=0
+            run()
+            self.assertEqual(call.call_count,2)

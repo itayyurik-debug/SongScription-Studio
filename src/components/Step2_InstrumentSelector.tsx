@@ -183,6 +183,7 @@ export function Step2_InstrumentSelector({
             <p id="transcription-engine-help" className="muted text-sm">
               {engine === 'auto' && 'Uses High-resolution piano for Exact with an acoustic or upright piano. Other settings use Basic Pitch on the full mix.'}
               {engine === 'piano' && 'Detects individual notes and their timing in piano recordings.'}
+              {engine === 'native' && 'Local 88-key analysis for solo piano. Experimental. Dense arrangements and sustained pedal can introduce extra notes.'}
               {engine === 'demucs' && 'Uses locally available Demucs weights to separate parts before note detection. Demucs has no dedicated saxophone track.'}
               {engine === 'basic' && 'Detects notes from the full recording without separating instruments.'}
               {engine === 'muscriptor' && 'Uses locally cached MuScriptor Small weights.'}
