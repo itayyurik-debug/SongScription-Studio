@@ -1,0 +1,272 @@
+import type {Measure, Note} from '../types';
+
+interface PerformanceEvent {
+  note: Note;
+  attack: number;
+  release: number;
+  start: number;
+  end: number;
+  staccato?: boolean;
+}
+
+interface Tone {
+  pitch: number;
+  before: boolean;
+  after: boolean;
+}
+
+interface WrittenEvent {
+  at: number;
+  ticks: number;
+  writtenTicks: number;
+  dotted: boolean;
+  tones: Tone[];
+  triplet: number;
+  measureRest?: boolean;
+  staccato?: boolean;
+}
+
+const durations = [48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1];
+
+function meterAccents(bar: Measure, total: number) {
+  const {numerator, denominator} = bar.timeSignature;
+  const beat = 32 / denominator;
+  const accents = new Map([[0, 3], [total, 3]]);
+  for (let at = beat; at < total; at += beat) accents.set(at, 1);
+  if (bar.grouping.length > 1) {
+    let at = 0;
+    for (const group of bar.grouping) {
+      at += group * beat;
+      if (at < total) accents.set(at, 2);
+    }
+  } else if (numerator === 4 && beat * 2 < total) {
+    accents.set(beat * 2, 2);
+  }
+  return accents;
+}
+
+function writeSpan(start: number, end: number, accents: Map<number, number>, rest: boolean, lead: boolean) {
+  const costs = new Map([[end, 0]]);
+  const best = new Map<number, number>();
+  for (let at = end - 1; at >= start; at--) {
+    let cost = Infinity;
+    for (const ticks of durations) {
+      const stop = at + ticks;
+      if (stop > end) continue;
+      let penalty = 0;
+      const strength = accents.get(at) ?? 0;
+      for (const [boundary, accent] of accents) {
+        if (at < boundary && boundary < stop &&
+            ((accent > strength && (rest || accent >= 2)) || (rest && accent === 2 && ticks !== 16))) {
+          penalty = lead && !rest && ticks === 12 && strength >= 1 ? .65 : 2;
+          break;
+        }
+      }
+      const candidate = costs.get(stop)! + 1 + penalty + (rest && ticks % 3 === 0 && strength < 2 ? 1 : 0);
+      if (candidate < cost) {
+        best.set(at, ticks);
+        cost = candidate;
+      }
+    }
+    costs.set(at, cost);
+  }
+  return best;
+}
+
+function markDetachedPulse(events: PerformanceEvent[], total: number) {
+  for (const [index,event] of events.entries()) {
+    const next=events[index+1]?.start??total;
+    const length=next-event.start;
+    if ((length!==4 && length!==8) || event.start%length!==0 || event.attack<0) continue;
+    const pulseBefore=event.start-events[index-1]?.start===length;
+    const pulseAfter=events[index+2]?.start-next===length;
+    const sounding=event.release-event.attack;
+    if ((pulseBefore || pulseAfter) && sounding>=length*.24 && sounding<=length*.57 &&
+        event.release<next-length*.32) {
+      event.end=next;
+      event.staccato=true;
+    }
+  }
+}
+
+function cleanReleases(events: PerformanceEvent[], total: number, unit: number) {
+  const simultaneous = new Map<number, PerformanceEvent[]>();
+  for (const event of events) {
+    const chord = simultaneous.get(event.start) ?? [];
+    chord.push(event);
+    simultaneous.set(event.start, chord);
+  }
+  // Quantization can put near-identical chord releases on opposite sides of a grid line.
+  for (const chord of simultaneous.values()) {
+    chord.sort((a, b) => b.release - a.release);
+    for (const [index, event] of chord.entries()) {
+      const neighbor = chord.slice(0, index).find(other =>
+        other.release - event.release <= unit && other.end - event.end <= unit);
+      if (neighbor) event.end = Math.max(event.end, neighbor.end);
+    }
+  }
+  let active: PerformanceEvent[] = [];
+  const onsets = [...simultaneous];
+  for (const [index, [start, chord]] of onsets.entries()) {
+    const attack = Math.min(...chord.map(event => event.attack));
+    const previousStart = onsets[index - 1]?.[0];
+    const followsEighthPulse = start - previousStart === 4 &&
+      (start % 4 === 0 || previousStart - onsets[index - 2]?.[0] === 4 || onsets[index + 1]?.[0] - start === 4);
+    for (const event of active) {
+      const difference = attack - event.release;
+      const detachedEighth = followsEighthPulse && event.start === previousStart &&
+        event.release - event.attack >= 1.35 && difference > 0 && difference <= 2.6;
+      if (Math.abs(start - event.end) <= unit && (Math.abs(difference) <= unit * .9 || detachedEighth)) event.end = start;
+    }
+    active = active.filter(event => event.end > start);
+    active.push(...chord);
+  }
+  for (const event of active) {
+    const eighthAtBarline = total % 4 === 0 && total - event.start === 4 && event.release - event.attack >= 1.55;
+    if (total - event.end <= 2 && total - event.release <= (eighthAtBarline ? 2.2 : 1.2)) event.end = total;
+  }
+}
+
+// Quantize the score only. Playback, piano roll, and MIDI retain the performance times.
+export function notation(bar: Measure, notes: Note[], lead = false): WrittenEvent[] {
+  const {numerator, denominator} = bar.timeSignature;
+  const length = numerator * 32 / denominator;
+  const factor = bar.partial ? (bar.bpm || 120) * 8 / 60 : length / (bar.endTime - bar.startTime);
+  const total = bar.partial ? Math.max(1, Math.round((bar.endTime - bar.startTime) * factor)) : length;
+  const unit = Math.min(32 / denominator, 2);
+  const coarse = Math.max(unit, Math.min(32 / denominator, 4));
+  function snap(ticks: number) {
+    const eighth = Math.round(ticks / coarse) * coarse;
+    return Math.abs(eighth - ticks) <= (lead ? 1.45 : 1.15) ? eighth : Math.round(ticks / unit) * unit;
+  }
+  const events: PerformanceEvent[] = [];
+  for (const note of notes) {
+    if (note.startTime >= bar.endTime || note.endTime <= bar.startTime) continue;
+    const attack = (note.startTime - bar.startTime) * factor;
+    const release = note.endTime >= bar.endTime ? total + (note.endTime - bar.endTime) * factor
+      : (note.endTime - bar.startTime) * factor;
+    const start = Math.max(0, snap(attack));
+    if (start >= total || (attack < 0 && snap(release) <= 0)) continue;
+    events.push({
+      note, attack, release, start,
+      end: Math.min(total, Math.max(start + unit, snap(release))),
+    });
+  }
+  events.sort((a, b) => a.start - b.start || b.note.confidence - a.note.confidence || b.end - a.end);
+  if (!events.length && !bar.partial) {
+    return [{at: 0, ticks: total, writtenTicks: 32, dotted: false, tones: [], triplet: -1, measureRest: true}];
+  }
+
+  const tripletSources = [...events];
+  const latest = new Map<number, PerformanceEvent>();
+  const simplified = events.filter(event => {
+    const key = lead ? 0 : event.note.pitch;
+    const previous = latest.get(key);
+    if (previous && previous.start === event.start) {
+      if (previous.note.pitch === event.note.pitch) previous.end = Math.max(previous.end, event.end);
+      return false;
+    }
+    if (previous && previous.end > event.start) previous.end = event.start;
+    latest.set(key, event);
+    return true;
+  });
+  cleanReleases(simplified, total, unit);
+  if (lead) {
+    markDetachedPulse(simplified, total);
+    for (const [index, event] of simplified.entries()) {
+      const next = simplified[index + 1];
+      const target = next?.start ?? total;
+      const gap = target - event.end;
+      const performedGap = (next?.attack ?? total) - event.release;
+      const span = target - event.start;
+      // A nearly connected eighth or quarter needs no isolated subdivision rest.
+      if (!event.staccato && gap > 0 && gap <= unit && span >= 4 &&
+          target % coarse === 0 && event.start % coarse === 0 &&
+          performedGap <= unit * 1.12 && event.release - event.attack >= span * .54) {
+        event.end = target;
+      }
+    }
+  }
+  latest.clear();
+  for (const event of simplified) {
+    const key = lead ? 0 : event.note.pitch;
+    const previous = latest.get(key);
+    if (previous && previous.end > event.start) previous.end = event.start;
+    latest.set(key, event);
+  }
+
+  const triplets = new Set<number>();
+  if (denominator <= 8) {
+    for (let at = 0; at + 8 <= total; at += 8) {
+      const attacks = tripletSources.filter(event => event.attack >= at - .45 && event.attack < at + 7.55);
+      const marks = [at, at + 8 / 3, at + 16 / 3];
+      if (marks.every(mark => attacks.some(event => Math.abs(event.attack - mark) < .45)) &&
+          attacks.every(event => marks.some(mark => Math.abs(event.attack - mark) < .45)) &&
+          simplified.every(event => event.attack < at - .45 || event.attack >= at + 7.55 || event.end <= at + 8)) {
+        triplets.add(at);
+      }
+    }
+  }
+
+  const accents = meterAccents(bar, total);
+  const points = [...new Set([
+    0, total, ...simplified.flatMap(event => [event.start, event.end]),
+    ...[...triplets].flatMap(at => [at, at + 8]),
+  ])].sort((a, b) => a - b);
+  const result: WrittenEvent[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = points[i];
+    const beat = Math.floor(start / 8) * 8;
+    if (triplets.has(beat)) {
+      if (start === beat) {
+        for (let j = 0; j < 3; j++) {
+          const at = start + 8 * j / 3;
+          const attacks = tripletSources.filter(event => Math.abs(event.attack - at) < .45);
+          const held = simplified.filter(event => event.start < beat && event.end >= at + 8 / 3 - .0001);
+          const tones = new Map<number, Tone>();
+          for (const event of held) tones.set(event.note.pitch, {
+            pitch: event.note.pitch, before: true, after: event.end > at + 8 / 3 + .0001,
+          });
+          for (const event of lead ? attacks.slice(0, 1) : attacks) tones.set(event.note.pitch, {
+            pitch: event.note.pitch, before: false, after: false,
+          });
+          result.push({at, ticks: 8 / 3, writtenTicks: 4, dotted: false, triplet: j,
+            tones: [...tones.values()].sort((a, b) => a.pitch - b.pitch)});
+        }
+      }
+      continue;
+    }
+    const end = points[i + 1];
+    const sounding = simplified.filter(event => event.start <= start && event.end > start);
+    const spans = writeSpan(start, end, accents, !sounding.length, lead);
+    for (let at = start; at < end;) {
+      const ticks = spans.get(at)!;
+      const dotted = ticks % 3 === 0;
+      const tones = sounding.map(event => ({
+        pitch: event.note.pitch,
+        before: event.start < at || (at === 0 && snap(event.attack) < 0),
+        after: event.end > at + ticks || (at + ticks === total && event.release > total && snap(event.release) > total),
+      })).sort((a, b) => a.pitch - b.pitch);
+      const staccato=lead && sounding.some(event=>event.staccato && event.start===at && event.end===at+ticks);
+      result.push({at, ticks, writtenTicks: dotted ? ticks * 2 / 3 : ticks, dotted, tones, triplet: -1, staccato});
+      at += ticks;
+    }
+  }
+  return result;
+}
+
+export function matchScoreTies(events: WrittenEvent[], previous?: WrittenEvent[], next?: WrittenEvent[]) {
+  for (const [index, event] of events.entries()) {
+    const preceding = index ? events[index - 1] : previous?.[previous.length - 1];
+    const following = index < events.length - 1 ? events[index + 1] : next?.[0];
+    for (const tone of event.tones) {
+      tone.before = tone.before && !!preceding?.tones.some(other => other.pitch === tone.pitch && other.after);
+      tone.after = tone.after && !!following?.tones.some(other => other.pitch === tone.pitch && other.before);
+    }
+  }
+}
+
+export function fifths(bar: Measure, shift = 0) {
+  const index = 'C C# D D# E F F# G G# A A# B'.split(' ').indexOf(bar.key || 'C');
+  return [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][(Math.max(0, index) + shift + (bar.scale === 'minor' ? 3 : 0) + 120) % 12];
+}

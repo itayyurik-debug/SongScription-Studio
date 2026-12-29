@@ -1,0 +1,82 @@
+.source-link {
+  text-align: left;
+}
+
+.source-link + .source-link {
+  margin-top: 22px;
+}
+
+.source-link-label,
+.source-link-form,
+.source-link-summary,
+.source-link-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-link-label {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.source-link-form input {
+  min-width: 0;
+}
+
+.source-link > p {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.source-link-details {
+  border: 1px solid #2a3241;
+  background: #121823;
+  border-radius: 12px;
+  margin-top: 14px;
+  padding: 14px;
+}
+
+.source-link-summary {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.source-link-info {
+  overflow-wrap: anywhere;
+}
+
+.source-link-info small {
+  display: block;
+}
+
+.source-link-actions {
+  flex-wrap: wrap;
+}
+
+.source-player-toggle,
+.source-breadcrumb {
+  color: #75dec4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.source-player-toggle {
+  margin-top: 12px;
+}
+
+.source-player {
+  display: block;
+  width: 100%;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 8px;
+  margin-top: 10px;
+}
+
+.source-player.spotify {
+  height: 152px;
+  min-height: 0;
+  aspect-ratio: auto;
+}

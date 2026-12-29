@@ -1,0 +1,138 @@
+.timing-setup {
+  margin: 12px 0 24px;
+  border: 1px solid #2a3947;
+  border-radius: 16px;
+  background: #121823;
+  color: #eef5fc;
+}
+
+.timing-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.timing-symbol {
+  box-sizing: content-box;
+  padding: 10px;
+  border: 1px solid #254c44;
+  border-radius: 10px;
+  background: #142b29;
+  color: #73eaca;
+}
+
+.timing-intro h2 { font-size: 18px; }
+.timing-intro p { margin-top: 2px; font-size: 13px; color: #aabbd0; }
+
+.timing-setup .timing-toggle,
+.timing-actions button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid #354454;
+  border-radius: 8px;
+  color: #dfeafa;
+  background: #1b2532;
+  font-size: 13px;
+}
+
+.timing-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.timing-setup button:hover:not(:disabled) { border-color: #438979; color: #8aeed5; }
+
+.timing-manual {
+  display: grid;
+  gap: 12px;
+  padding: 15px 20px 18px;
+  border-top: 1px solid #2a3947;
+}
+
+.timing-row {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid #283647;
+  border-radius: 12px;
+  background: #101620;
+}
+
+.timing-row-heading,
+.timing-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.timing-row-heading h3 {
+  color: #eef5fc;
+  font-size: 15px;
+  font-weight: 650;
+  scroll-margin-top: 20px;
+}
+
+.timing-row-heading h3:focus-visible { outline: 2px solid #73eaca; outline-offset: 4px; }
+.timing-icon-button { display: grid; place-items: center; padding: 3px; color: #adbed2; }
+
+.timing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.timing-setup label,
+.timing-field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: #b9cae0;
+}
+
+.timing-setup :is(input, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  margin-top: 4px;
+  padding: 5px 9px;
+  border: 1px solid #354454;
+  border-radius: 7px;
+  background: #1b2532;
+  color: #edf5ff;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.timing-setup :is(input, select):disabled { opacity: .65; }
+.timing-setup input::placeholder { color: #9cacc2; }
+.timing-setup input[aria-invalid="true"] { border-color: #e78283; }
+.timing-setup .timing-start { max-width: 150px; }
+.timing-setup .timing-custom { max-width: 176px; margin-top: 9px; }
+.timing-error { margin-top: 5px; font-size: 12px; color: #ffbcbc; }
+
+.timing-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+
+.timing-chips button {
+  padding: 5px 9px;
+  min-height: 32px;
+  border: 1px solid #354454;
+  border-radius: 7px;
+  background: #171f2b;
+  color: #d7e4f4;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing-chips button[aria-pressed="true"] { border-color: #438979; background: #153833; color: #92f2d9; }
+.timing-actions { flex-wrap: wrap; }
+
+@media (max-width: 600px) {
+  .timing-header { grid-template-columns: auto minmax(0, 1fr); padding: 15px; gap: 10px; }
+  .timing-setup .timing-toggle { grid-column: 2; justify-self: start; }
+  .timing-manual { padding: 12px; }
+  .timing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
