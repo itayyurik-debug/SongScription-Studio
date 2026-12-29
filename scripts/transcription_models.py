@@ -183,9 +183,9 @@ def from_demucs(audio, sample_rate, weights, stem, progress):
 
 def transcribe(audio, sample_rate, mix, settings, progress):
     engine, instrument = settings.get("engine", "auto"), settings.get("instrument", "")
-    if engine not in ("auto", "basic", "native", "demucs", "muscriptor", "piano") or not isinstance(instrument, str):
+    if engine not in ("auto", "basic", "native", "ensemble", "demucs", "muscriptor", "piano") or not isinstance(instrument, str):
         raise ValueError("Invalid transcription engine or instrument.")
-    if engine == "native":
+    if engine in ("native","ensemble"):
         from native_piano import detect
         return detect(mix, progress), "Studio Piano DSP", None
     focused = instrument not in ("", "all", "mix")

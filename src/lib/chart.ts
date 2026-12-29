@@ -43,7 +43,7 @@ export function leadNotes(song:SongAnalysis,instrumentId?:string):Note[]{
   // Close clipped releases on otherwise connected notes before both playback and engraving.
   const quarter=60/(song.bpm>0?song.bpm:120);
   const maxGap=Math.min(.07,quarter*.15);
-  return fitted.map((note,i)=>{
+  const line=fitted.map((note,i)=>{
     const next=fitted[i+1];
     if(!next || note.pitch===next.pitch)return note;
     const gap=next.startTime-note.endTime;
@@ -52,6 +52,25 @@ export function leadNotes(song:SongAnalysis,instrumentId?:string):Note[]{
       note.duration<duration*.72)return note;
     return {...note,endTime:next.startTime,duration};
   });
+  if(instrument?.clef!=='grand')return line;
+  const used=new Set(line.map(n=>n.id));
+  const bass:Note[]=[];
+  for(const n of song.notes){
+    if(used.has(n.id)||n.pitch<33||n.pitch>55||n.duration<.095||n.confidence<.45)continue;
+    const prev=bass[bass.length-1];
+    if(prev && n.startTime-prev.startTime<.18)continue;
+    if(prev && prev.endTime>n.startTime){
+      prev.endTime=n.startTime;
+      prev.duration=prev.endTime-prev.startTime;
+    }
+    bass.push({...n,part:'accompaniment'});
+  }
+  return [...line,...bass].sort((a,b)=>a.startTime-b.startTime);
+}
+
+export function barRange(section:Section){
+  const m=section.measures;
+  return m.length?'Bars '+(m[0].index+1)+'–'+(m[m.length-1].index+1):'';
 }
 
 export function chart(song:SongAnalysis,compact=true) {
@@ -59,13 +78,12 @@ export function chart(song:SongAnalysis,compact=true) {
   const order:OrderEntry[]=[];
   let previousKey:string|undefined;
   for(const section of song.sections){
-    const key=!compact?section.id:section.repeatId ??
-      (section.manualForm?section.id:section.label+':'+section.measures.length);
+    const key=compact?(section.repeatId??section.id):section.id;
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key)!.push(section);
     const last=order[order.length-1];
     if(compact && last && previousKey===key)last.visits.push(section);
-    else order.push({label:section.label, visits:[section]});
+    else order.push({label:barRange(section), visits:[section]});
     previousKey=key;
   }
   return {groups:[...groups.values()],order};
@@ -101,7 +119,7 @@ export function leadLayout(song:SongAnalysis,expanded=false) {
     const displayed=source.map((bar,i)=>{
       const display={...bar,index:bars.length+i};
       marks.set(display.id,{
-        label:visits[0].label,visits:count,first:i===0,last:i===source.length-1,
+        label:'',visits:count,first:i===0,last:i===source.length-1,
         ending:expanded?undefined:bar.ending,
         repeatStart:!expanded && (hasEndings?!!bar.repeatStart:i===0 && count>1),
         repeatEnd:!expanded && (hasEndings?!!bar.repeatEnd:i===source.length-1 && count>1),
@@ -126,6 +144,8 @@ export function leadLayout(song:SongAnalysis,expanded=false) {
 
 export function leadPlaybackNotes(song:SongAnalysis,expanded:boolean,instrumentId?:string):Note[] {
   const notes=leadNotes(song,instrumentId);
+  // A folded page shares notation, while Exact retains the actual sound of each visit.
+  if(song.mode==='exact')return notes;
   const {displayBySource}=leadLayout(song,expanded);
   if([...displayBySource].every(([id,bar])=>id===bar.id))return notes;
 
@@ -145,6 +165,7 @@ export function leadPlaybackNotes(song:SongAnalysis,expanded:boolean,instrumentI
   }
 
   const playback:Note[]=[];
+  const sustained=new Map<string,Note>();
   for(const bar of performance){
     const source=displayBySource.get(bar.id)??bar;
     const scale=(bar.endTime-bar.startTime)/(source.endTime-source.startTime);
@@ -152,12 +173,14 @@ export function leadPlaybackNotes(song:SongAnalysis,expanded:boolean,instrumentI
       const startTime=bar.startTime+(Math.max(source.startTime,note.startTime)-source.startTime)*scale;
       const endTime=bar.startTime+(Math.min(source.endTime,note.endTime)-source.startTime)*scale;
       if(endTime<=startTime)continue;
-      const previous=playback[playback.length-1];
-      if(previous?.id.startsWith(note.id+'/'+note.startTime+'/') && Math.abs(previous.endTime-startTime)<.001){
+      const previous=sustained.get(note.id);
+      if(previous && Math.abs(previous.endTime-startTime)<.001){
         previous.endTime=endTime;
         previous.duration=endTime-previous.startTime;
       }else{
-        playback.push({...note,id:note.id+'/'+note.startTime+'/'+bar.id,startTime,endTime,duration:endTime-startTime});
+        const event={...note,id:note.id+'/'+note.startTime+'/'+bar.id,startTime,endTime,duration:endTime-startTime};
+        sustained.set(note.id,event);
+        playback.push(event);
       }
     }
   }

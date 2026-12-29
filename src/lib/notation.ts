@@ -179,6 +179,14 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
       const gap = target - event.end;
       const performedGap = (next?.attack ?? total) - event.release;
       const span = target - event.start;
+      // Preserve a detached attack with articulation instead of splitting a
+      // simple pulse into short rests. Never continue across a missing beat.
+      if (gap>0 && (span===4 || span===8) && event.start%span===0 &&
+          event.release-event.attack>=span*.28 && performedGap<=span*.72 &&
+          (next || span===4)) {
+        event.end=target;
+        if (performedGap>span*.38) event.staccato=true;
+      }
       // A nearly connected eighth or quarter needs no isolated subdivision rest.
       if (!event.staccato && gap > 0 && gap <= unit && span >= 4 &&
           target % coarse === 0 && event.start % coarse === 0 &&

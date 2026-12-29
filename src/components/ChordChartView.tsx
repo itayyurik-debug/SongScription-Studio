@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type {SongAnalysis} from '../types';
-import {changePoints,chart,fmt,timing,symbols,type OrderEntry} from '../lib/chart';
+import {barRange,changePoints,chart,fmt,timing,symbols,type OrderEntry} from '../lib/chart';
 
 export function SongOrder({order,now,seek}:{
   order:OrderEntry[]; now:number; seek?:(t:number)=>void;
@@ -33,7 +33,7 @@ export default function ChordChartView({analysis,now=0,seek,compact=true}:{
       const changes=new Set(changePoints(measures));
       return <section key={first.id} className="phrase">
         <div className="line">
-          <strong><span className="chart-section-mark">{first.label}</span>{visits.length>1 && <small> ×{visits.length}</small>}</strong>
+          <strong>{barRange(first)}{visits.length>1 && <small> ×{visits.length}</small>}</strong>
           <div className="order">{visits.map(v=><button key={v.id} className={v===active?'active':''}
             onClick={()=>seek?.(v.startTime)}>{fmt(v.startTime)}</button>)}</div>
         </div>

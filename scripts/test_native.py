@@ -9,6 +9,17 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_checked_tail_needs_sound_and_stops_before_reattack(self):
+        from piano_focus import check_releases
+        from notes import note_event
+        notes=[note_event(69,.1,.25,.9),note_event(69,.36,.64,.9)]
+        signal=np.sin(2*np.pi*440*np.arange(piano.RATE)/piano.RATE)
+        signal[int(.55*piano.RATE):]=0
+        check_releases(signal,notes)
+        self.assertGreater(notes[0]['endTime'],.3)
+        self.assertLessEqual(notes[0]['endTime'],.36)
+        self.assertEqual(notes[1]['endTime'],.64)
+
     def test_pitch_and_phase(self):
         # At A0 the 62-cycle filter needs 2.25 s of real input for a steady phase.
         time = np.arange(3*piano.RATE)/piano.RATE

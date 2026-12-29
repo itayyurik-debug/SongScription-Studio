@@ -259,10 +259,59 @@ def repeat_measures(bars, ending, ending_size, first_visit):
     return result
 
 
-def segment_block(measures, lead, start_index, names):
+def sound_similarity(measures, audio):
+    """Compare time-normalized spectral envelopes across entire bars."""
+    from scipy.fft import rfft
+    from notes import SR
+    frames = []
+    window = np.hanning(2048).astype('f')
+    edges = np.unique(np.geomspace(4,800,42).astype(int))
+    for bar in measures:
+        signal = audio[round(bar["startTime"]*SR):round(bar["endTime"]*SR)]
+        padded = np.pad(signal,(1024,1024))
+        starts = np.linspace(0,len(signal),48,endpoint=False).astype(int)
+        samples = np.lib.stride_tricks.sliding_window_view(padded,2048)[starts]
+        magnitude = abs(rfft(samples*window,axis=1))
+        bands = np.add.reduceat(magnitude,edges,axis=1)[:,:-1]
+        frames.append(np.log1p(bands.reshape(12,4,-1).mean(axis=1)))
+    x = np.asarray(frames)
+    x -= x.mean(axis=2,keepdims=True)
+    x -= x.mean(axis=(0,1),keepdims=True)
+    x = x.reshape(len(x),-1)
+    x /= np.maximum(np.linalg.norm(x,axis=1,keepdims=True),1e-6)
+    return x @ x.T
+
+
+def segment_block(measures, lead, start_index, names, audio=None):
     keys = bar_keys(measures)
     candidates, melody, harmony, sounding = repeated_phrases(measures, lead, keys)
     count = len(keys)
+    if audio is not None and count>=4:
+        sim = sound_similarity(measures,audio)
+        # Only consecutive runs can be represented by ordinary repeat signs.
+        # Require corroborating sound in each pass and melodic agreement.
+        for size in range(2,min(32,count//2)+1):
+            for i in range(count-2*size+1):
+                j=i+size
+                acoustic=sim.diagonal(size)[i:j]
+                tune=melody.diagonal(size)[i:j]
+                if (acoustic.mean()<.48 or acoustic.min()<.20 or tune.mean()<.36
+                        or min(tune[0],tune[-1])<.25
+                        or any(keys[a][:2]!=keys[a+size][:2] or keys[a][-1] is not None
+                               or keys[a+size][-1] is not None for a in range(i,j))):
+                    continue
+                if len(set(sounding[i:j].ravel())-{-1})<2:
+                    continue
+                matches=candidates.setdefault((i,size),{})
+                matches[j]=max(matches.get(j,0),.64+.25*float(acoustic.mean()))
+        candidates={pair:{j:s for j,s in matches.items() if j==sum(pair) or
+                          (j-sum(pair) in (1,2) and s>=.64)}
+                    for pair,matches in candidates.items()}
+        for (first,size),matches in candidates.items():
+            visit=first
+            while candidates.get((visit,size),{}).get(visit+size,0)>=.64:
+                matches[visit+size]=candidates[(visit,size)][visit+size]
+                visit+=size
     assigned = [None] * count
     visits = {}
 
@@ -303,7 +352,7 @@ def segment_block(measures, lead, start_index, names):
         else:
             first = i
             size = 1
-            while (size < 32 and i + size < count and not assigned[i + size]
+            while (i + size < count and not assigned[i + size]
                    and keys[i][:2] == keys[i + size][:2]):
                 size += 1
         bars = measures[i:i+size]
@@ -321,12 +370,12 @@ def segment_block(measures, lead, start_index, names):
     return result
 
 
-def segment(measures, lead=None):
+def segment(measures, lead=None, audio=None):
     # Bound the similarity matrices for exceptionally long recordings and
     # very short meters. Each block still contributes all chronological bars.
     window = 384
     names = {}
     result = []
     for start in range(0, len(measures), window):
-        result.extend(segment_block(measures[start:start + window], lead, start, names))
+        result.extend(segment_block(measures[start:start + window], lead, start, names, audio))
     return result

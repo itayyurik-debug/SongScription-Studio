@@ -87,7 +87,8 @@ function prepare(bar:Measure, notes:Note[], clefs:string[], shift:number, lead=f
     .filter((c,i,all)=>i===0||c.symbol!==all[i-1].symbol)
     .map(c=>({text:transposeSymbol(c.symbol,shift,spelling),time:c.startTime}));
   const chordWidth=chords.reduce((sum,c)=>sum+(lead?Math.max(20,c.text.length*6+8):Math.max(35,c.text.length*9+13)),0);
-  const width=lead?Math.max(59,chordWidth+12,21+count*13):Math.max(142,chordWidth+26,30+count*28);
+  const columns=new Set(parts.flatMap(part=>part.map(event=>event.at))).size;
+  const width=lead?Math.max(94,chordWidth+24,36+columns*(clefs.length>1?25:20)):Math.max(142,chordWidth+26,30+count*28);
   return {bar,parts,width,key,spelling,chords};
 }
 
@@ -144,7 +145,7 @@ function notesByTime(notes:Note[]){
 export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:InstrumentVoice,written:boolean,options:ScoreOptions={}){
   target.replaceChildren();
   const shift=written?-inst.transposition:0;
-  const grand=inst.clef==='grand' && !options.lead;
+  const grand=inst.clef==='grand';
   const clefs=grand?['treble','bass']:[inst.clef==='grand'?'treble':getVexFlowClef(inst)];
   const notesFor=notesByTime(notes);
   const prepareBar=(bar:Measure)=>prepare(bar,notesFor(bar),clefs,shift,options.lead);
@@ -173,7 +174,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
   const leftMargin=grand?28:18;
   const rightMargin=18;
   const lead=options.lead===true;
-  const firstAllowance=lead?79:105;
+  const firstAllowance=grand?130:lead?99:105;
   function columnAllowance(item:typeof items[number], prior:typeof items[number]){
     if(!lead)return 24;
     return 8+(item.key!==prior.key?53:0)+(item.bar.timeSignature.label!==prior.bar.timeSignature.label?23:0);
@@ -198,7 +199,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
     const used=firstAllowance+row.reduce((sum,item,i)=>sum+item.width+(i?columnAllowance(item,row[i-1]):0),0);
     const width=Math.max(idealWidth,used+leftMargin+rightMargin);
     const mark=options.marks?.get(row[0].bar.id);
-    const boxedMark=row.some(item=>options.marks?.get(item.bar.id)?.first);
+    const boxedMark=row.some(item=>!!options.marks?.get(item.bar.id)?.label);
     const hasEnding=row.some(item=>options.marks?.get(item.bar.id)?.ending);
     const upperPitch=clefs[0]==='bass'?57:77;
     const pitches=row.flatMap(item=>item.parts.flatMap(part=>part.flatMap(event=>event.tones.map(t=>t.pitch+shift))));
@@ -208,8 +209,8 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
     const topRoom=Math.max(0,(highest-upperPitch)*3);
     const ledgerRoom=Math.max(0,(bottomPitch-lowest-5)*3);
     const staffY=(lead?(boxedMark?36:23)+(hasEnding?17:0):mark?.first?57:35)+topRoom;
-    const staffGap=112;
-    const height=staffY+(lead?101:grand?staffGap+115:116)+ledgerRoom;
+    const staffGap=lead?87:112;
+    const height=staffY+(grand?staffGap+115:lead?101:116)+ledgerRoom;
     const box=document.createElement('div');
     box.className='score-system';
     target.append(box);
@@ -223,7 +224,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
     const columns:ScoreColumn[]=[];
     let x=leftMargin;
     const tails:{note:VF.StaveNote;tones:ReturnType<typeof notation>[number]['tones']}[]=[];
-    if(mark?.first && !lead){
+    if(mark?.first && mark.label && !lead){
       const label=mark.label;
       ctx.setFont('Georgia',15,'bold');
       const labelWidth=Math.max(21,ctx.measureText(label).width+12);
@@ -333,7 +334,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
         ctx.fillText(String(bar.index+1),x,staffY+32);
       }
       let headingWidth=0;
-      if(lead && rehearsal?.first){
+      if(lead && rehearsal?.first && rehearsal.label){
         ctx.setFont('Georgia',11,'bold');
         headingWidth=Math.max(18,ctx.measureText(rehearsal.label).width+9);
         ctx.beginPath();

@@ -22,6 +22,7 @@ from klangio_transcription import MODELS as KLANGIO_MODELS, transcribe_piano
 from notes import NAMES, SR, extract_notes
 from structure import segment
 from transcription_models import transcribe
+from piano_focus import needs_focus, piano_events, piano_line
 
 
 def chromagram(y):
@@ -301,6 +302,8 @@ def local_notes(original, sr, y, settings, progress, folder):
     """Reuse local acoustic events when a user edits the score timeline."""
     from transcription_models import piano_weights, PIANO_INSTRUMENTS
     engine = settings.get("engine","auto")
+    if engine == "ensemble":
+        engine = "native"
     if engine == "auto":
         engine = "piano" if settings.get("instrument") in PIANO_INSTRUMENTS else "basic"
     if engine not in ("basic","piano","native"):
@@ -382,6 +385,19 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
                                                      model_settings.get("cloudConsent"), progress, model)
         else:
             notes, engine, warning = local_notes(original, sr, y, model_settings, progress, dest)
+        focus = (mode=="exact" and band!="true" and not cloud and
+                 model_settings.get("instrument") in ("piano","acoustic-piano","upright-piano") and
+                 (model_settings.get("engine")=="ensemble" or
+                  (engine=="Studio Piano DSP" and needs_focus(notes))))
+        if focus:
+            progress(68,"Checking piano attacks against the mix")
+            filtered = piano_events(y,notes)
+            if filtered:
+                notes = filtered
+                engine += " · Piano focus"
+            else:
+                focus = False
+                warning = "Could not isolate piano attacks. Showing full detection."
         progress(70, "Matching chords and measures")
         harmony_notes = notes
         if engine.startswith(("Demucs", "MuScriptor")):
@@ -389,14 +405,16 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
         if mode == "arrangement" and not cloud:
             progress(80, "Arranging the melody and accompaniment")
-        melody = select_melody(attack_groups(notes))
+        melody = piano_line(notes) if focus else select_melody(attack_groups(notes))
+        if focus and not melody:
+            melody = select_melody(attack_groups(notes))
         lead = lead_notes(notes, melody, measures)
         if not cloud:
             notes = score_notes(notes, measures, mode, melody)
         if mode != "exact":
             measures, chords = trim_chart_tail(y, measures, chords, notes)
         progress(88, "Finding repeated phrases")
-        sections = segment(measures, lead)
+        sections = segment(measures, lead, audio=y)
         song = dict(id=job, title=Path(audio).stem, mode=mode, bpm=bpm, key=key, scale=scale,
                     timeSignature=ts, duration=len(y)/SR, notes=notes, leadNotes=lead, chords=chords,
                     sections=sections, onsets=onsets, fullBand=band=="true", engine=engine)

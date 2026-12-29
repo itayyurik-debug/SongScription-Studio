@@ -107,7 +107,7 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
           {tab==='leadSheet' && <button className="secondary" onClick={()=>setExpanded(value=>!value)}>{expanded?'Fold repeats':'Expand all'}</button>}
         </div>
         <details className="chart-form">
-          <summary>Edit form</summary>
+          <summary>Edit repeats</summary>
           <form onSubmit={e=>{
             e.preventDefault();
             try {
@@ -118,13 +118,13 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
               setFormError(error instanceof Error?error.message:'Check the form and try again.');
             }
           }}>
-            <label htmlFor="chart-form-input">Section starts and endings</label>
+            <label htmlFor="chart-form-input">Bars and total passes</label>
             <div className="line">
               <input id="chart-form-input" value={formDraft} onChange={e=>setFormDraft(e.target.value)}
-                aria-describedby="chart-form-help" placeholder="1 A, 9 A, 17 B"/>
+                aria-describedby="chart-form-help" placeholder="1–8 ×2, 21–24 ×3"/>
               <button className="secondary" type="submit">Apply</button>
             </div>
-            <small id="chart-form-help">Use bar numbers from Sheet music, followed by section labels. Separate entries with commas. Use 1. and 2. for alternate endings. Apply an empty field to restore automatic sections.</small>
+            <small id="chart-form-help">1–8 ×2 folds bars 9–16 into the first pass and continues at bar 17. Use the original bar numbers. Clear and apply to restore detection.</small>
             {formError && <small className="chart-form-error" role="status">{formError}</small>}
           </form>
         </details>

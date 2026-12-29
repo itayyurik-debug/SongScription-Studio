@@ -1,5 +1,5 @@
 import type {SongAnalysis} from '../types';
-import {chart,foldedMeasures,fmt,leadLayout,leadNotes,symbols,timing} from './chart';
+import {barRange,chart,foldedMeasures,fmt,leadLayout,leadNotes,symbols,timing} from './chart';
 import {engrave} from './engrave';
 import {notation,fifths,matchScoreTies} from './notation';
 import {getInstrument,midiToNoteName} from './musicTheory';
@@ -14,7 +14,7 @@ export function exportChordPro(song:SongAnalysis,filename='chart.cho'){
   const lines=['{title: '+song.title.replace(/[{}]/g,'')+'}', '{comment: Order  '+orderText(song)+'}'];
   for(const group of chart(song).groups){
     const section=group[0];
-    lines.push('', '{comment: '+section.label+(group.length>1?' x'+group.length:'')+'}');
+    lines.push('', '{comment: '+barRange(section)+(group.length>1?' x'+group.length:'')+'}');
     let previous='';
     for(const m of foldedMeasures(group)){
       if(previous!==timing(m)){
@@ -90,7 +90,7 @@ export function exportPDF(song:SongAnalysis, filename='chart.pdf'){
   for(const visits of chart(song).groups){
     const first=visits[0];
     check(37);y+=4;
-    textLine(first.label+(visits.length>1?'  x'+visits.length:'')+'     '+visits.map(s=>fmt(s.startTime)).join('   '),14,'#11675a');
+    textLine(barRange(first)+(visits.length>1?'  x'+visits.length:'')+'     '+visits.map(s=>fmt(s.startTime)).join('   '),14,'#11675a');
     let previous='',col=0;
     for(const m of foldedMeasures(visits)){
       if(timing(m)!==previous){

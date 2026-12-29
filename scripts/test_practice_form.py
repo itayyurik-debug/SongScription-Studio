@@ -18,6 +18,17 @@ def bar(index, harmony):
 
 
 class PracticeFormTest(unittest.TestCase):
+    def test_three_passes_then_new_material(self):
+        bars=[bar(i,[h]*4) for i,h in enumerate(['C','G']*3+['Dm','E'])]
+        lead=[note_event(k,i*2,i*2+1.95,.9) for i,k in enumerate([60,67]*3+[62,64])]
+        parts=segment(bars,lead,np.zeros(16*SR,dtype=np.float32))
+        self.assertEqual([len(p["measures"]) for p in parts],[2,2,2,2])
+        self.assertEqual(len({p["repeatId"] for p in parts[:3]}),1)
+        self.assertNotIn("repeatId",parts[-1])
+
+    def test_no_arbitrary_break_after_32_bars(self):
+        self.assertEqual(len(segment([bar(i,['C']*4) for i in range(45)])),1)
+
     def test_consistent_phrase_with_different_endings_and_later_visit(self):
         chords = [["C"] * 4, ["Am"] * 4, ["F"] * 4, ["G"] * 4]
         line = [[62, 67, 65], [64, 69, 67], [65, 62, 64], [67, 71, 74]]

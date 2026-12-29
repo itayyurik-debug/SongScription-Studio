@@ -9,11 +9,34 @@ export function applyLeadForm(song: SongAnalysis, form: string): SongAnalysis {
   if (!form.trim()) return song;
 
   const bars = song.sections.flatMap(section => section.measures);
+  if (/^\s*\d+\s*[-–]/.test(form)) {
+    const sections:Section[]=[];
+    let at=0;
+    function append(end:number, repeatId?:string) {
+      if(end<=at)return;
+      const measures=bars.slice(at,end).map(m=>({...m,ending:undefined,repeatStart:undefined,repeatEnd:undefined}));
+      const first=measures[0], last=measures[measures.length-1];
+      sections.push({id:'range-'+at,label:String(at+1),manualForm:true,repeatId,measures,
+        startTime:first.startTime,endTime:last.endTime,timeSignature:first.timeSignature,confidence:1});
+      at=end;
+    }
+    for(const range of form.split(/[,;\n]/)){
+      const m=range.trim().match(/^(\d+)\s*[-–]\s*(\d+)\s*[x×]\s*(\d+)$/i);
+      if(!m)throw Error('Enter a range and total passes, for example 1–8 ×2.');
+      const start=Number(m[1])-1,size=Number(m[2])-start,times=Number(m[3]);
+      if(start<at||size<1||times<2||start+size*times>bars.length)
+        throw Error('Passes must fit the recording in order without overlapping.');
+      append(start);
+      for(let i=0;i<times;i++)append(at+size,'manual-'+start);
+    }
+    append(bars.length);
+    return {...song,sections};
+  }
   const offsetsByNumber = new Map(bars.map((bar, offset) => [bar.index + 1, offset]));
   const usedOffsets = new Set<number>();
   const entries: FormEntry[] = form.trim().split(/[,;\n]+/).filter(entry => entry.trim()).map(entry => {
     const match = entry.trim().match(/^(\d+)\s+(\S.*)$/);
-    if (!match) throw new Error('Enter a bar number followed by a label, such as 1 A or 43 1.');
+    if (!match) throw new Error('Enter a range and total passes, for example 1–8 ×2.');
     const number = Number(match[1]);
     const offset = offsetsByNumber.get(number);
     if (offset === undefined) throw new Error('Bar ' + number + ' is outside this lead sheet.');

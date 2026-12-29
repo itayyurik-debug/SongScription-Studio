@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, ArrowRight } from 'lucide-react';
 import {isAndroidStudio} from '../lib/androidStudio';
 import { getInstrumentsByFamily, INSTRUMENTS } from '../lib/musicTheory';
-import { klangioPianoModel, TRANSCRIPTION_ENGINES, type Mode, type TranscriptionEngine } from '../types';
+import { isExactPiano, klangioPianoModel, TRANSCRIPTION_ENGINES, type Mode, type TranscriptionEngine } from '../types';
 
 interface Step2_InstrumentSelectorProps {
   onInstrumentSelected: (id: string) => void;
@@ -38,6 +38,10 @@ export function Step2_InstrumentSelector({
   const [klangioReady, setKlangioReady] = useState(false);
   const klangioEligible = klangioReady && !!klangioPianoModel(mode,currentInstrument,fullBand);
   const families = getInstrumentsByFamily();
+  const canFocus=isExactPiano(mode,currentInstrument,fullBand);
+  useEffect(()=>{
+    if(engine==='ensemble' && !canFocus)onEngineChange('auto');
+  },[engine,canFocus,onEngineChange]);
 
   useEffect(()=>{
     if (isAndroidStudio) return;
@@ -173,6 +177,7 @@ export function Step2_InstrumentSelector({
             <select id="transcription-engine" aria-describedby="transcription-engine-help" value={engine}
               onChange={e => onEngineChange(e.target.value as TranscriptionEngine)}>
               {Object.entries(TRANSCRIPTION_ENGINES).map(([id, label])=>{
+                if(id==='ensemble' && !canFocus)return null;
                 const unavailable=id==='muscriptor' && !muscriptorReady || id==='klangio' && !klangioReady;
                 const pianoOnly=id==='klangio' && !unavailable && !klangioEligible;
                 return <option key={id} value={id} disabled={unavailable||pianoOnly}>
@@ -183,7 +188,8 @@ export function Step2_InstrumentSelector({
             <p id="transcription-engine-help" className="muted text-sm">
               {engine === 'auto' && 'Uses High-resolution piano for Exact with an acoustic or upright piano. Other settings use Basic Pitch on the full mix.'}
               {engine === 'piano' && 'Detects individual notes and their timing in piano recordings.'}
-              {engine === 'native' && 'Local 88-key analysis for solo piano. Experimental. Dense arrangements and sustained pedal can introduce extra notes.'}
+              {engine === 'native' && 'Local 88-key analysis. Exact piano checks for strong bass interference automatically.'}
+              {engine === 'ensemble' && 'Rechecks piano attacks and decay against the mix. Some other instruments may remain. Very low or sustained piano notes may be missed.'}
               {engine === 'demucs' && 'Uses locally available Demucs weights to separate parts before note detection. Demucs has no dedicated saxophone track.'}
               {engine === 'basic' && 'Detects notes from the full recording without separating instruments.'}
               {engine === 'muscriptor' && 'Uses locally cached MuScriptor Small weights.'}
