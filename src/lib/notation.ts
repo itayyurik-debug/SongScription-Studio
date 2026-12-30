@@ -133,6 +133,44 @@ export function trebleStaff(note:Note){
   return note.pitch>=60;
 }
 
+// Assign each attack once, including tied notes. Follow the nearer voice
+// around middle C when a chord has a clear separation between hands.
+export function staffSelector(notes:Note[]){
+  const upper=new Set<Note>();
+  const sorted=[...notes].sort((a,b)=>a.startTime-b.startTime);
+  let left=48,right=69,last=-Infinity;
+  for(let i=0;i<sorted.length;){
+    let j=i+1;
+    const time=sorted[i].startTime;
+    while(j<sorted.length && sorted[j].startTime-time<.045)j++;
+    if(time-last>1.2){left=48;right=69;}
+    const group=sorted.slice(i,j).sort((a,b)=>a.pitch-b.pitch);
+    let split=0,best=Infinity;
+    for(let k=0;k<=group.length;k++){
+      let cost=0;
+      for(let m=0;m<group.length;m++){
+        const n=group[m],p=n.pitch,high=m>=k;
+        if(n.part==='melody' || n.part==='accompaniment' || p<54 || p>64){
+          if(high!==trebleStaff(n))cost+=100;
+        }
+        cost+=Math.min(16,Math.abs(p-(high?right:left)))*.32;
+        cost+=Math.max(0,high?59-p:p-60)*.85;
+        const span=p-group[high?k:0].pitch;
+        cost+=Math.max(0,span-12)*2;
+      }
+      if(k && k<group.length)cost+=Math.max(-2,4-(group[k].pitch-group[k-1].pitch)*.65);
+      if(cost<best){best=cost;split=k;}
+    }
+    group.forEach((n,m)=>{
+      if(n.part?trebleStaff(n):m>=split)upper.add(n);
+    });
+    if(split)left=group[split-1].pitch;
+    if(split<group.length)right=group[split].pitch;
+    last=time;i=j;
+  }
+  return (n:Note)=>upper.has(n);
+}
+
 // Quantize the score only. Playback, piano roll, and MIDI retain the performance times.
 export function notation(bar: Measure, notes: Note[], lead = false): WrittenEvent[] {
   const {numerator, denominator} = bar.timeSignature;

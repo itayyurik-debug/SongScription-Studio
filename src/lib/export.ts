@@ -2,7 +2,7 @@ import type {SongAnalysis} from '../types';
 import {barRange,chart,foldedMeasures,leadLayout,leadNotes,timing} from './chart';
 import {engrave} from './engrave';
 import {chordChartRows} from './chordChart';
-import {notation,fifths,matchScoreTies,trebleStaff} from './notation';
+import {notation,fifths,matchScoreTies,staffSelector} from './notation';
 import {getInstrument,midiToNoteName} from './musicTheory';
 import {jsPDF} from 'jspdf';
 import {androidStudio} from './androidStudio';
@@ -33,6 +33,7 @@ export function exportChordPro(song:SongAnalysis,filename='chart.cho'){
 export function exportMusicXML(song:SongAnalysis, filename='score.musicxml',shift=0,clef='treble'){
   const bars=song.sections.flatMap(s=>s.measures);
   const grand=clef==='grand';
+  const trebleStaff=grand?staffSelector(song.notes):()=>true;
   const staves=(grand?[song.notes.filter(trebleStaff),song.notes.filter(n=>!trebleStaff(n))]:[song.notes])
     .map(notes=>bars.map(bar=>notation(bar,notes,song.mode==='arrangement')));
   staves.forEach(parts=>parts.forEach((part,i)=>matchScoreTies(part,

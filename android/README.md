@@ -1,5 +1,9 @@
 # SongScription Studio for Android
 
+## Version 1.3
+
+Enter a meter such as 13/8 or clear the field to restore automatic detection. Offline Exact piano runs an additional attack verifier after Basic Pitch and piano focus. It uses the bundled waveform analysis worker. The Windows native detector and clean piano routing remain Windows features. The score and MusicXML share the same staff assignment.
+
 ## Version 1.2
 
 Exact opens the full score. For piano, the offline detector now checks additional octave candidates using the original waveform and screens some slow, sustained attacks. Android still uses Basic Pitch for initial detection and does not include the Windows instrument separation engine. The playback controls adapt to short screens, bottom navigation and keyboard insets.

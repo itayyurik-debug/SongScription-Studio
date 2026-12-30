@@ -92,6 +92,15 @@ def follow(keys, energy, duration, bass):
                         velocity=float((.32+.24*velocity) if bass else (.43+.37*velocity)),
                         id=('bass-' if bass else 'lead-')+str(len(notes)))
             notes.append(note)
+    # Close only short dropouts with evidence for the same sustained key.
+    for first, second in zip(notes,notes[1:]):
+        gap=second['startTime']-first['endTime']
+        if not 0<gap<=(.14 if bass else .18) or abs(first['pitch']-second['pitch'])>7:
+            continue
+        a,b=round(first['endTime']/STEP),round(second['startTime']/STEP)
+        support=norm[a:b,first['pitch']-keys[0]]
+        if len(support) and np.mean(support)>.12:
+            first.update(endTime=second['startTime'],duration=second['startTime']-first['startTime'])
     return notes
 
 

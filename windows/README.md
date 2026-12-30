@@ -1,5 +1,9 @@
 # SongScription Studio for Windows
 
+## Version 1.4
+
+Exact piano keeps high-confidence native timings on clean recordings and checks the waveform for missing bass attacks and gaps in fast runs on mixed recordings. Arrangement can retain bass during a rest in the lead. Chord detection checks seventh and ninth evidence and rejects ambiguous suspensions. Staff assignment follows simultaneous notes near middle C and is shared with MusicXML.
+
 ## Windows installer
 
 Run `SongScription-Studio-Setup.exe` to install Studio for your Windows account. Close a running Studio window before upgrading. Setup creates a Start menu entry and offers a desktop shortcut. Remove the application from Windows Settings under Installed apps. The installer does not replace standalone EXE copies.

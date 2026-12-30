@@ -2,7 +2,7 @@ import type {Note} from '../types';
 
 const sampleRate = 22_050;
 
-async function normalizedMono(buffer: AudioBuffer) {
+export async function normalizedMono(buffer: AudioBuffer) {
   const length = buffer.length;
   const channels = Array.from({length: buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i));
   const context = new OfflineAudioContext(1, Math.ceil(buffer.duration * sampleRate), sampleRate);
@@ -43,10 +43,11 @@ interface WorkerResult {
 }
 
 function runMixWorker<TKey extends 'harmonic' | 'notes'>(
-  kind: 'prepare' | 'follow',
+  kind: 'prepare' | 'follow' | 'verify',
   response: TKey,
   samples: Float32Array,
   onProgress?: (fraction: number) => void,
+  piano?: {notes:Note[];raw:Note[]},
 ): Promise<WorkerResult[TKey]> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./offlineMix.worker.ts', import.meta.url), {type:'module'});
@@ -63,7 +64,7 @@ function runMixWorker<TKey extends 'harmonic' | 'notes'>(
       worker.terminate();
       reject(Error(event.message || 'The on-device arrangement engine stopped.'));
     };
-    worker.postMessage({kind, samples}, [samples.buffer]);
+    worker.postMessage({kind, samples, piano}, [samples.buffer]);
   });
 }
 
@@ -73,4 +74,8 @@ export async function prepareOfflineMix(buffer: AudioBuffer, onProgress: (fracti
 
 export function followOfflineMix(harmonic: Float32Array) {
   return runMixWorker('follow', 'notes', harmonic);
+}
+
+export function verifyOfflinePiano(samples:Float32Array,notes:Note[],raw:Note[]){
+  return runMixWorker('verify','notes',samples,undefined,{notes,raw});
 }

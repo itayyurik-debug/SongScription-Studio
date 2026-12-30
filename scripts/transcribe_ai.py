@@ -106,7 +106,8 @@ def measure_keys(chroma, hop, bars):
 
 
 QUALITIES = {"": (0,4,7), "m": (0,3,7), "dim": (0,3,6), "7": (0,4,7,10),
-             "maj7": (0,4,7,11), "m7": (0,3,7,10), "sus4": (0,5,7)}
+             "maj7": (0,4,7,11), "m7": (0,3,7,10), "sus4": (0,5,7),
+             "9": (0,4,7,10,2), "m9": (0,3,7,10,2), "maj9": (0,4,7,11,2)}
 TEMPLATES = [(root, quality, (root + np.array(intervals)) % 12)
              for quality, intervals in QUALITIES.items() for root in range(12)]
 
@@ -116,18 +117,21 @@ def classify(profile, previous=None):
     best = (.0, "", "")
     for root, quality, tones in TEMPLATES:
         weights = vector[tones]
-        if min(weights[:3]) < .13 or (len(tones) == 4 and weights[3] < .32):
+        if min(weights[:3]) < .13 or (len(tones) >= 4 and min(weights[3:]) < .32):
+            continue
+        if quality == "sus4" and (min(weights[:2]) < .36 or
+                max(vector[(root+3)%12],vector[(root+4)%12]) > .20):
             continue
         score = float(weights.sum()/np.sqrt(len(tones)))
         score -= .095 if quality in ("dim", "sus4") else 0
-        score -= .04 if len(tones) == 4 else 0
+        score -= .04 * max(0,len(tones)-3)
         if previous == (NAMES[root], quality):
             score += .045
         if score > best[0]:
             best = score, NAMES[root], quality
     if best[0] > .69:
         return min(best[0], 1.), best[1], best[2]
-    if previous:
+    if previous and previous[1] != "sus4":
         root, quality = previous
         tones = (NAMES.index(root) + np.array(QUALITIES[quality])) % 12
         if vector[tones[0]] > .28 and np.count_nonzero(vector[tones] > .20) >= 2:

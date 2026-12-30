@@ -37,6 +37,12 @@ def spectrum(y):
 
 
 def piano_events(y, raw):
+    # On clean piano takes the native template fit is much more reliable
+    # than a second, short-window peak search, particularly below middle C.
+    if (len(raw)>=40 and not needs_focus(raw)
+            and all(n.get('id','').startswith('native-') for n in raw)
+            and sum(n['confidence']>=.9 for n in raw)>=.74*len(raw)):
+        return [dict(n) for n in raw if n['confidence']>=.8]
     energy = spectrum(y)
     # Delayed maxima tolerate the slight attack spread of acoustic chords.
     mag = maximum_filter1d(energy,3,axis=0)
@@ -112,10 +118,75 @@ def piano_events(y, raw):
         last[pitch]=n
         n['id']='hammer-'+str(len(result))
         result.append(n)
+    recover_bass(y, result, raw)
     recover_lower_octaves(y, result, by_key)
     check_releases(y,result)
     recover_attacks(energy, result, raw, len(y)/SR)
+    recover_runs(energy,result)
     return result
+
+
+def recover_runs(energy,events):
+    """Recheck single holes in quick, locally regular runs against the spectrum."""
+    line=[n for n in events if 54<=n['pitch']<=88]
+    for i in range(2,len(line)-2):
+        group=line[i-2:i+3]
+        a,b=group[2:4]
+        pitches=np.array([n['pitch'] for n in group])
+        if np.ptp(pitches)>12:
+            continue
+        steps=np.diff([n['startTime'] for n in group])
+        beat=np.median(steps[[0,1,3]])
+        if not .065<=beat<=.16 or not 1.65*beat<=steps[2]<=2.45*beat:
+            continue
+        if min(steps)<.55*beat:
+            continue
+        center=round((a['startTime']+b['startTime'])/(2*DT))
+        if center<5 or center+3>=len(energy):
+            continue
+        region=energy[center-1:center+4]
+        level=region.max(axis=0)
+        rise=level-energy[center-4:center].min(axis=0)
+        keys=np.arange(88)+21
+        valid=(abs(keys-a['pitch'])<=5)&(abs(keys-b['pitch'])<=5)
+        valid&=(keys!=a['pitch'])&(keys!=b['pitch'])&(rise>.48*level)
+        if not valid.any():
+            continue
+        key=int(np.argmax(rise*valid))
+        if rise[key]<=0 or level[key]<.42*level[30:72].max() or np.sum(region[:,key]>.4*level[key])<2:
+            continue
+        t=center*DT
+        left,right=t,b['startTime']
+        if right-left<.055:
+            continue
+        if any(n['pitch']==key+21 and n['endTime']>left and n['startTime']<right for n in events):
+            continue
+        note=note_event(key+21,left,right,.64)
+        events.append(dict(note,id='run-'+str(i)))
+    events.sort(key=lambda n:(n['startTime'],n['pitch']))
+
+
+def recover_bass(y, events, raw):
+    """Recheck model-backed bass attacks with a longer window and odd partials."""
+    times = [[] for _ in range(88)]
+    for n in events:
+        times[n['pitch']-21].append(n['startTime'])
+    for n in raw:
+        p,t = n['pitch'],n['startTime']
+        if not 29 <= p <= 53 or n['confidence'] < .56 or n['duration'] < .10:
+            continue
+        hits = times[p-21]
+        i = bisect_left(hits,t-.115)
+        if i<len(hits) and hits[i]<=t+.115:
+            continue
+        if not octave_attack(y,t,p,False):
+            continue
+        end = min(n['endTime'],len(y)/SR,hits[i] if i<len(hits) else np.inf)
+        if end-t < .075:
+            continue
+        events.append(dict(n,id='bass-check-'+str(len(events)),endTime=end,duration=end-t))
+        hits.insert(i,t)
+    events.sort(key=lambda v:v['startTime'])
 
 
 def octave_attack(y, onset, pitch, model_support):

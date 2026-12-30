@@ -103,18 +103,14 @@ export function detectChordFromPitches(
         if (pcSet.has(pc)) matched++;
       }
       const total = chordPcs.size;
-      // Score: ratio of chord tones present, penalize missing essential tones (root, 3rd, 5th)
       const coverage = matched / total;
-      const essential = [0, 4, 7]; // root, major/minor 3rd, 5th index approx
-      let essentialMatch = 0;
-      // Determine 3rd index for quality
-      const thirdIdx = quality.startsWith('m') || quality === 'dim' || quality === 'm7b5' ? 3 : 4;
-      const fifthIdx = quality.includes('dim') || quality === 'm7b5' ? 6 : 7;
-      const ess = [0, thirdIdx, fifthIdx];
-      for (const e of ess) {
-        if (pcSet.has((rootPc + e) % 12)) essentialMatch++;
-      }
-      const score = coverage * 0.6 + (essentialMatch / 3) * 0.4;
+      // Use the template itself, including the major third in maj7 and maj9.
+      const core = intervals.slice(0, 3);
+      if (!core.every(i => pcSet.has((rootPc + i) % 12))) continue;
+      if (matched !== total || total > 5) continue;
+      const suspended = quality.startsWith('sus');
+      if (suspended && [3, 4].some(i => pcSet.has((rootPc + i) % 12))) continue;
+      const score = coverage - (suspended ? .13 : quality === 'add9' ? .05 : 0);
       if (matched > 0) {
         candidates.push({
           symbol: root + quality,

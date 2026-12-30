@@ -3,7 +3,7 @@ import type {Change} from '../components/Timeline';
 import {detectChordFromPitches, detectKey, formatChordSymbol, pitchClass} from './musicTheory';
 import {getPresetByValue} from './rhythm';
 import {offlineNotes} from './offlineNotes';
-import {followOfflineMix, prepareOfflineMix} from './offlineMix';
+import {followOfflineMix, prepareOfflineMix, normalizedMono, verifyOfflinePiano} from './offlineMix';
 import {focusPiano} from './offlinePiano';
 
 interface Attack {time: number; strength: number}
@@ -367,7 +367,8 @@ export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:
   const pianoFocus=mode==='exact'&&!fullBand&&['acoustic-piano','upright-piano','piano'].includes(instrument);
   if(pianoFocus){
     progress(86,'Checking piano attacks and octaves');
-    detected=focusPiano(buffer,detected);
+    const focused=focusPiano(buffer,detected);
+    detected=focused.length<3?focused:await verifyOfflinePiano(await normalizedMono(buffer),focused,detected);
   }
   if (harmonic && !fullBand) {
     progress(81,'Following melody and bass independently');

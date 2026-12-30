@@ -9,6 +9,51 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_clean_native_piano_keeps_low_keys_and_performance_times(self):
+        from piano_focus import piano_events
+        from notes import note_event
+        raw=[dict(note_event(36+i%24,i*.1,i*.1+.065,.95),id=f"native-{i}") for i in range(42)]
+        raw[-1]["confidence"]=.4
+        self.assertEqual(piano_events(np.zeros(22050),raw),raw[:-1])
+        with patch("piano_focus.spectrum",side_effect=RuntimeError("check mix")):
+            for n in raw[:6]:
+                n["pitch"]=26
+            with self.assertRaisesRegex(RuntimeError,"check mix"):
+                piano_events(np.zeros(22050),raw)
+
+    def test_regular_run_requires_audio_evidence(self):
+        from piano_focus import recover_runs
+        from notes import note_event
+        events=[note_event(p,t,t+.08,.9) for p,t in zip([62,64,65,69,71],[0,.1,.2,.4,.5])]
+        spectrum=np.zeros((40,88))
+        recover_runs(spectrum,events)
+        self.assertEqual(len(events),5)
+        spectrum[15:18,67-21]=1
+        recover_runs(spectrum,events)
+        self.assertEqual([n["pitch"] for n in events],[62,64,65,67,69,71])
+
+    def test_bass_requires_independent_attack(self):
+        from piano_focus import recover_bass
+        from notes import note_event
+        events=[]
+        raw=[note_event(38,.3,.55,.9)]
+        recover_bass(np.zeros(22050),events,raw)
+        self.assertFalse(events)
+        with patch("piano_focus.octave_attack",return_value=True):
+            recover_bass(np.zeros(22050),events,raw+raw)
+        self.assertEqual([n["pitch"] for n in events],[38])
+
+    def test_chord_extensions_require_evidence(self):
+        from transcribe_ai import classify
+        profile=np.zeros(12)
+        profile[[0,4,7,10]]=1
+        profile[5]=.6
+        self.assertEqual(classify(profile)[1:],("C","7"))
+        profile[2]=1
+        self.assertEqual(classify(profile)[1:],("C","9"))
+        profile[2]=.1
+        self.assertEqual(classify(profile)[1:],("C","7"))
+
     def test_verified_reattack_splits_only_the_same_key(self):
         from verify_piano import recover_attacks
         from notes import note_event

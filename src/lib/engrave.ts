@@ -1,7 +1,7 @@
 import * as VF from 'vexflow';
 import type { Measure, Note } from '../types';
 import {getVexFlowClef, type InstrumentVoice} from './musicTheory';
-import {matchScoreTies,notation,trebleStaff} from './notation';
+import {matchScoreTies,notation,staffSelector} from './notation';
 
 const sharp = 'C C# D D# E F F# G G# A A# B'.split(' ');
 const flat = 'C Db D Eb E F Gb G Ab A Bb B'.split(' ');
@@ -68,7 +68,7 @@ function leadHarmonies(bar:Measure, chords:Measure['chords']){
   return winner?[{...winner.chord,startTime:bar.startTime}]:[];
 }
 
-function prepare(bar:Measure, notes:Note[], clefs:string[], shift:number, lead=false){
+function prepare(bar:Measure, notes:Note[], clefs:string[], shift:number, trebleStaff:(n:Note)=>boolean, lead=false){
   const parts=clefs.map(clef=>notation(bar,notes.filter(n=>clefs.length===1 || trebleStaff(n)===(clef==='treble')),lead));
   const count=Math.max(...parts.map(part=>part.length));
   const key=signature(bar,shift);
@@ -140,7 +140,8 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
   const grand=inst.clef==='grand';
   const clefs=grand?['treble','bass']:[inst.clef==='grand'?'treble':getVexFlowClef(inst)];
   const notesFor=notesByTime(notes);
-  const prepareBar=(bar:Measure)=>prepare(bar,notesFor(bar),clefs,shift,options.lead);
+  const trebleStaff=grand?staffSelector(notes):()=>true;
+  const prepareBar=(bar:Measure)=>prepare(bar,notesFor(bar),clefs,shift,trebleStaff,options.lead);
   const items=bars.map(prepareBar);
   const before=options.previous?prepareBar(options.previous):undefined;
   const after=options.next?prepareBar(options.next):undefined;

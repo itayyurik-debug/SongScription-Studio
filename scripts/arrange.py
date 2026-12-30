@@ -133,7 +133,7 @@ def select_support(notes, melody, measures):
             color = None
             if chord and chord["root"]:
                 quality = chord["quality"]
-                third = 5 if quality == "sus4" else 3 if quality in ("m", "m7", "dim") else 4
+                third = 5 if quality == "sus4" else 3 if quality in ("m", "m7", "m9", "dim") else 4
                 color = (NAMES.index(chord["root"]) + third) % 12
 
             beat = []
@@ -150,9 +150,10 @@ def select_support(notes, melody, measures):
                 if note["id"] in melody:
                     continue
                 concurrent = [lead for lead in active_lead if overlaps(lead, note)]
-                if not concurrent and not active_lead:
+                # Keep a supported bass line through rests in the right hand.
+                ceiling = min((lead["pitch"] for lead in (concurrent or active_lead)), default=58)
+                if not active_lead and (note["pitch"]>53 or note["confidence"]<.55):
                     continue
-                ceiling = min(lead["pitch"] for lead in (concurrent or active_lead))
                 distance = max(0, note["startTime"] - left) / span
                 length = note["duration"] / span
                 score = note["confidence"] + min(length, 1) * .7 - distance * .65

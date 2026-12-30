@@ -5,7 +5,7 @@ const hop = 441;
 const clip = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);
 
-class Spectrum {
+export class Spectrum {
   readonly re: Float64Array;
   readonly im: Float64Array;
   private readonly cos: Float64Array;
@@ -331,6 +331,18 @@ function follow(energy: Float32Array, low: number, high: number, duration: numbe
       }
     }
     start = end;
+  }
+  for(let i=1;i<notes.length;i++){
+    const first=notes[i-1],second=notes[i];
+    const gap=second.startTime-first.endTime;
+    if(gap<=0 || gap>(bass?.14:.18) || Math.abs(first.pitch-second.pitch)>7)continue;
+    const a=Math.round(first.endTime*mixSampleRate/hop),b=Math.round(second.startTime*mixSampleRate/hop);
+    let support=0;
+    for(let j=a;j<b;j++)support+=energy[j*(high-low+1)+first.pitch-low]/normalizers[j];
+    if(b>a && support>.12*(b-a)){
+      first.endTime=second.startTime;
+      first.duration=first.endTime-first.startTime;
+    }
   }
   return notes;
 }
