@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Play, Pause, Square, Timer, Volume2, Music2, AudioLines, LoaderCircle} from 'lucide-react';
 import {usePlayer} from '../lib/playback';
 import {progressionNotes} from '../lib/chordPlayback';
@@ -18,10 +18,24 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
   onInstrumentChange:(id:string)=>void;editAt?:(at:number)=>void;
 }){
   const progression=song.mode==='chords';
-  const [tab,setTab]=useState<ViewTab>(progression?'chordChart':'leadSheet');
+  const [tab,setTab]=useState<ViewTab>(progression?'chordChart':song.mode==='exact'?'sheetMusic':'leadSheet');
   const [written,setWritten]=useState(true);
   const [allBars,setAllBars]=useState(false);
   const [pdfStatus,setPdfStatus]=useState('');
+  const transport=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const footer=transport.current;
+    if(!footer)return;
+    const root=document.documentElement;
+    const sync=()=>root.style.setProperty('--transport-height',footer.offsetHeight+'px');
+    sync();
+    const observer=new ResizeObserver(sync);
+    observer.observe(footer);
+    return ()=>{
+      observer.disconnect();
+      root.style.removeProperty('--transport-height');
+    };
+  },[]);
   const score=useMemo(()=>progression?{...song,notes:progressionNotes(song.chords)}:
     saxLeadPart(song,instrumentId),[song,progression,instrumentId]);
   const adapted=score!==song;
@@ -84,7 +98,7 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
     {tab==='leadSheet' && <SheetMusicView key="lead" analysis={score} instrumentId={instrumentId} onInstrumentChange={onInstrumentChange} transposedView={written} now={p.time} running={p.running} onSeek={p.seek} expanded lead/>}
     {tab==='sheetMusic' && <SheetMusicView key="performance" analysis={score} instrumentId={instrumentId} onInstrumentChange={onInstrumentChange} transposedView={written} now={p.time} running={p.running} onSeek={p.seek}/>}
     {tab==='pianoRoll' && <PianoRollView analysis={score} audioBuffer={audioBuffer}/>}
-    <footer aria-label="Playback controls">
+    <footer ref={transport} aria-label="Playback controls">
       <div className="player-controls">
         <button className="play" title={p.loading?'Cancel loading':p.running?'Pause':'Play'}
           aria-label={p.loading?'Cancel loading':p.running?'Pause':'Play'} onClick={p.toggle}>

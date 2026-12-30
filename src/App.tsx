@@ -115,7 +115,7 @@ export default function App(){
       try {
         const {transcribeOffline}=await import('./lib/offlineTranscription');
         setSong(refineArrangement(await transcribeOffline(buffer,title,mode,band,timeline,
-          (percent,currentStep)=>setProgress({percent,currentStep})),buffer));
+          (percent,currentStep)=>setProgress({percent,currentStep}),instrument),buffer));
         go(4);
       } catch(e) {
         setError(e instanceof Error?e.message:'Analysis failed.');

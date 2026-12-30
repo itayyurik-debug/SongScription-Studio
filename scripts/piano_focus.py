@@ -1,4 +1,6 @@
 """Verify piano attacks against the recording before choosing a lead voice."""
+from bisect import bisect_left
+
 import numpy as np
 from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d
@@ -44,7 +46,10 @@ def piano_events(y, raw):
     candidates = []
     by_key = [[] for _ in range(88)]
     for n in raw:
-        by_key[n['pitch']-21].append(n)
+        if 21 <= n['pitch'] <= 108:
+            by_key[n['pitch']-21].append(n)
+    for key in by_key:
+        key.sort(key=lambda n: n['startTime'])
     for k in range(88):
         pitch = k+21
         curve = mag[:,k]
@@ -106,8 +111,93 @@ def piano_events(y, raw):
         last[pitch]=n
         n['id']='hammer-'+str(len(result))
         result.append(n)
+    recover_lower_octaves(y, result, by_key)
     check_releases(y,result)
     return result
+
+
+def octave_attack(y, onset, pitch, model_support):
+    """Check energy below the upper key and at partials that key cannot produce."""
+    width = 3072
+    fft_size = 8192
+    offsets = np.array([-.10, -.07, -.04, 0, .02, .04, .06, .10, .12, .14])
+    centers = np.rint((onset + offsets) * SR).astype(int)
+    samples = centers[:, None] + np.arange(-width // 2, width // 2)
+    valid = (samples >= 0) & (samples < len(y))
+    frames = y[np.clip(samples, 0, len(y) - 1)] * valid
+    spectra = abs(rfft(frames * np.hanning(width), fft_size, axis=1))
+    hz = 440 * 2 ** ((pitch - 69) / 12)
+    partials = []
+    for harmonic in (1, 2, 3, 5):
+        frequency = hz * harmonic
+        tolerance = max(5, frequency * .015)
+        left = max(1, int(np.ceil((frequency - tolerance) * fft_size / SR)))
+        right = int(np.floor((frequency + tolerance) * fft_size / SR)) + 1
+        partials.append(spectra[:, left:right].max(axis=1))
+    partials = np.array(partials)
+    before = np.median(partials[:, :3], axis=1)
+    attack = partials[:, 3:7].max(axis=1)
+    rise = attack - before
+    fundamental, upper = rise[:2]
+    if upper <= 0 or fundamental < .16 * upper or attack[0] < 2.5 * before[0]:
+        return False
+    if not model_support:
+        # A broad low-frequency peak can cover several keys in the short
+        # attack analysis. Verify the center in more than one frame.
+        k = hz * fft_size / SR
+        radius = max(3, int(np.ceil(k * .08)))
+        first = max(1, round(k) - radius)
+        low_band = spectra[4:7, first:round(k) + radius + 1]
+        peaks = low_band.argmax(axis=1) + first
+        if np.count_nonzero(abs(peaks - k) <= k * .032) < 2:
+            return False
+    # Requiring two rising odd partials without agreement from the piano model
+    # avoids promoting coincident bass or drum energy to a lower piano key.
+    tail = np.median(partials[2:, 7:], axis=1)
+    odd = ((rise[2:] > .07 * fundamental) & (attack[2:] > 2.1 * before[2:])
+           & (tail < .78 * attack[2:]))
+    return bool(odd.sum() >= (1 if model_support else 2))
+
+
+def recover_lower_octaves(y, events, by_key):
+    times = [[] for _ in by_key]
+    for n in events:
+        times[n['pitch'] - 21].append(n['startTime'])
+    raw_times = [[n['startTime'] for n in key] for key in by_key]
+    added = []
+    for upper in events:
+        pitch = upper['pitch'] - 12
+        if pitch < 45 or upper['confidence'] < .70:
+            continue
+        onset = upper['startTime']
+        key = pitch - 21
+        near = bisect_left(times[key], onset - .095)
+        if near < len(times[key]) and times[key][near] <= onset + .095:
+            continue
+        modeled = bisect_left(raw_times[key], onset - .07)
+        source = by_key[key][modeled] if modeled < len(by_key[key]) else None
+        if source and (source['startTime'] > onset + .085 or source['confidence'] < .55):
+            source = None
+        if not octave_attack(y, onset, pitch, bool(source)):
+            continue
+        end = min(len(y) / SR, source['endTime'] if source else upper['endTime'])
+        if near < len(times[key]):
+            end = min(end, times[key][near])
+        if end - onset <= .045:
+            continue
+        event = note_event(pitch, onset, end, min(.78, upper['confidence']))
+        event['id'] = 'hammer-' + str(len(events) + len(added))
+        times[key].insert(near, onset)
+        added.append(event)
+    events.extend(added)
+    events.sort(key=lambda n: (n['startTime'], n['pitch']))
+    ends = {}
+    for n in reversed(events):
+        pitch = n['pitch']
+        if pitch in ends and n['endTime'] > ends[pitch]:
+            n['endTime'] = ends[pitch]
+            n['duration'] = n['endTime'] - n['startTime']
+        ends[pitch] = n['startTime']
 
 
 def check_releases(y, events):

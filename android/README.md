@@ -1,5 +1,9 @@
 # SongScription Studio for Android
 
+## Version 1.2
+
+Exact opens the full score. For piano, the offline detector now checks additional octave candidates using the original waveform and screens some slow, sustained attacks. Android still uses Basic Pitch for initial detection and does not include the Windows instrument separation engine. The playback controls adapt to short screens, bottom navigation and keyboard insets.
+
 ## Version 1.1
 
 Arrangement runs the two-voice analysis locally in a Web Worker. The TypeScript implementation follows the same melody and bass scoring as `scripts/mix_voices.py`. Both interfaces use `src/lib/arrangement.ts` for phrasing, inner voices and estimated sax solo cues. The Android app still uses the bundled Basic Pitch model for harmony evidence, fallback transcription and Exact. Timing, chord detection and instrument separation can differ from the desktop backend.

@@ -3,7 +3,7 @@ import {chordKeys} from './chordPlayback';
 import {midiToFreq, midiToNoteName} from './musicTheory';
 
 // Windowed Goertzel probes at candidate frequencies, using the original recording.
-function probe(audio:AudioBuffer) {
+export function probe(audio:AudioBuffer) {
   const x=audio.getChannelData(0), sr=audio.sampleRate;
   const size=Math.round(.086*sr);
   const window=Float32Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/size));

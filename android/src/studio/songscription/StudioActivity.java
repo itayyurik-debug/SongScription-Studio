@@ -17,6 +17,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
@@ -69,15 +70,23 @@ public class StudioActivity extends Activity {
                 return true;
             }
         });
-        setContentView(studio);
         if (Build.VERSION.SDK_INT >= 35) {
-            studio.setOnApplyWindowInsetsListener((view, insets) -> {
-                int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-                android.graphics.Insets bars = insets.getInsets(types);
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
+            FrameLayout content = new FrameLayout(this);
+            content.setBackgroundColor(Color.rgb(15, 17, 21));
+            content.addView(studio, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            ));
+            content.setOnApplyWindowInsetsListener((view, insets) -> {
+                int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.ime();
+                android.graphics.Insets safe = insets.getInsets(types);
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return WindowInsets.CONSUMED;
             });
-            studio.requestApplyInsets();
+            setContentView(content);
+            content.requestApplyInsets();
+        } else {
+            setContentView(studio);
         }
         studio.loadUrl(ORIGIN);
     }

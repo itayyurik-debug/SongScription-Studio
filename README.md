@@ -1,10 +1,12 @@
 # SongScription Studio
 
+[Windows executable and build instructions](windows/README.md) · [Android app and build instructions](android/README.md)
+
 ## Desktop modes
 
 - **Exact** defaults to **Instrument in ensemble**. Select a source instrument before analyzing. For saxophones the tracker scores harmonic patterns against isolated reed samples and follows one voice in concert pitch. Other melodic instruments use approximate family and range profiles. Similar sounds can leak through and quiet notes may be missed. Full Band switches to whole-mix analysis.
 - **Arrangement** reduces percussion in the analysis signal and adapts the combined musical line to the selected target. Changing instruments in the studio revoices the arrangement. Pitched solo instruments get one line and piano retains backing notes.
-- **Chord Progression** opens the chord grid and plays its detected harmony. The Chords switch toggles a separate sampled piano guide. Automatic two-bar passages performed twice stay written out. Edit repeats can override that choice.
+- **Chord Progression** opens the chord grid and plays its detected harmony. The Chords switch toggles a separate sampled piano guide. Matching consecutive bars use a repeat symbol while playback retains each visit.
 
 The Android offline engine is separate. To regenerate the saxophone calibration on Windows with the bundled sound bank, run the following from the project root.
 

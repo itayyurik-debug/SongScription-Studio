@@ -4,6 +4,7 @@ import {detectChordFromPitches, detectKey, formatChordSymbol, pitchClass} from '
 import {getPresetByValue} from './rhythm';
 import {offlineNotes} from './offlineNotes';
 import {followOfflineMix, prepareOfflineMix} from './offlineMix';
+import {focusPiano} from './offlinePiano';
 
 interface Attack {time: number; strength: number}
 
@@ -353,7 +354,7 @@ function splitSections(bars: Measure[], lead: Note[]): Section[] {
 }
 
 export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:Mode, fullBand:boolean,
-    timeline:Change[], progress:(percent:number,step:string)=>void): Promise<SongAnalysis> {
+      timeline:Change[], progress:(percent:number,step:string)=>void,instrument=''): Promise<SongAnalysis> {
   let harmonic: Float32Array | undefined;
   if (mode === 'arrangement') {
     progress(2,'Preparing the harmonic mix');
@@ -363,6 +364,11 @@ export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:
     ? (percent, step) => progress(14 + .77 * percent, step)
     : progress, harmonic);
   let arrangement: Note[] | undefined;
+  const pianoFocus=mode==='exact'&&!fullBand&&['acoustic-piano','upright-piano','piano'].includes(instrument);
+  if(pianoFocus){
+    progress(86,'Checking piano attacks and octaves');
+    detected=focusPiano(buffer,detected);
+  }
   if (harmonic && !fullBand) {
     progress(81,'Following melody and bass independently');
     const voices = await followOfflineMix(harmonic);
@@ -441,7 +447,7 @@ export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:
   if (!first) throw Error('The recording is too short to analyze.');
   progress(100,'Lead sheet ready');
   return {
-    id:'offline',title,mode,engine:arrangement ? 'Studio Two-Voice · On device' : 'Basic Pitch · On device',fullBand,
+    id:'offline',title,mode,engine:arrangement ? 'Studio Two-Voice · On device' : pianoFocus?'Basic Pitch + Piano focus · On device':'Basic Pitch · On device',fullBand,
     bpm:first.bpm!,key:first.key!,scale:first.scale as SongAnalysis['scale'],timeSignature:first.timeSignature,
     duration:buffer.duration,notes,leadNotes,chords,sections,onsets:attacks.map(event => event.time),
   };

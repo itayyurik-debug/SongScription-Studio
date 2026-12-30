@@ -34,6 +34,7 @@ export function Step2_InstrumentSelector({
 }: Step2_InstrumentSelectorProps) {
   const [search, setSearch] = useState<string>('');
   const [pianoReady,setPianoReady]=useState(false);
+  const [desktop,setDesktop]=useState(false);
   const [demucsReady,setDemucsReady]=useState(false);
   const [muscriptorReady, setMuscriptorReady] = useState(false);
   const [klangioReady, setKlangioReady] = useState(false);
@@ -47,6 +48,7 @@ export function Step2_InstrumentSelector({
       .then(models=>{
         if(request.signal.aborted)return;
         setPianoReady(models?.piano===true);
+        setDesktop(models?.desktop===true);
         setDemucsReady(models?.demucs===true);
         setMuscriptorReady(models?.muscriptor===true);
         setKlangioReady(models?.klangio===true);
@@ -179,6 +181,7 @@ export function Step2_InstrumentSelector({
             <select id="transcription-engine" aria-describedby="transcription-engine-help" value={engine}
               onChange={e => onEngineChange(e.target.value as TranscriptionEngine)}>
               {Object.entries(TRANSCRIPTION_ENGINES).map(([id, label])=>{
+                if(desktop && id==='basic')return null;
                 if(id==='muscriptor' && !muscriptorReady || id==='klangio' && !klangioEligible ||
                    id==='demucs' && !demucsReady || id==='piano' && !pianoReady)return null;
                 return <option key={id} value={id}>{label}</option>;

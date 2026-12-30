@@ -35,6 +35,30 @@ class PianoTests(unittest.TestCase):
         self.assertLessEqual(notes[0]['endTime'],.36)
         self.assertEqual(notes[1]['endTime'],.64)
 
+    def test_octave_recovery_requires_independent_lower_partials(self):
+        from notes import note_event
+        from piano_focus import recover_lower_octaves
+
+        time = np.arange(piano.RATE) / piano.RATE - .25
+        struck = np.maximum(time, 0)
+        envelope = (1 - np.exp(-struck / .004)) * np.exp(-struck / .12)
+
+        def recover(partials, shape=envelope):
+            signal = shape * sum(
+                amplitude * np.sin(2 * np.pi * hz * time)
+                for hz, amplitude in partials
+            )
+            events = [note_event(69, .25, .56, .94)]
+            recover_lower_octaves(signal, events, [[] for _ in range(88)])
+            return [note['pitch'] for note in events]
+
+        upper = [(440, 1), (880, .41), (1320, .2)]
+        self.assertEqual(recover(upper), [69])
+        self.assertEqual(recover(upper + [(220, .4)]), [69])
+        octave = upper + [(220, .4), (660, .13), (1100, .08)]
+        self.assertEqual(recover(octave), [57, 69])
+        self.assertEqual(recover(octave, 1 - np.exp(-struck / .004)), [69])
+
     def test_pitch_and_phase(self):
         # At A0 the 62-cycle filter needs 2.25 s of real input for a steady phase.
         time = np.arange(3*piano.RATE)/piano.RATE
