@@ -363,7 +363,7 @@ export function saxLeadPart(song: SongAnalysis, instrumentId: string): SongAnaly
     if(arrange){
       while(pitch<low)pitch+=12;
       while(pitch>high)pitch-=12;
-      if(previous && Math.abs(previous.pitch-pitch)>11){
+      if(instrument.clef!=='grand' && previous && Math.abs(previous.pitch-pitch)>11){
         const alt=pitch+12*Math.sign(previous.pitch-pitch);
         if(inRange(alt) && Math.abs(alt-previous.pitch)<Math.abs(pitch-previous.pitch))pitch=alt;
       }

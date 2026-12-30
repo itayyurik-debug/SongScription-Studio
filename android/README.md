@@ -1,8 +1,15 @@
 # SongScription Studio for Android
 
+## Version 1.1
+
+Arrangement runs the two-voice analysis locally in a Web Worker. The TypeScript implementation follows the same melody and bass scoring as `scripts/mix_voices.py`. Both interfaces use `src/lib/arrangement.ts` for phrasing, inner voices and estimated sax solo cues. The Android app still uses the bundled Basic Pitch model for harmony evidence, fallback transcription and Exact. Timing, chord detection and instrument separation can differ from the desktop backend.
+
+Open a recording in Arrangement to regenerate its score. Use **Chords** in the player to switch the timed piano guide on or off. This guide does not add notes to the printed staves.
+
 ## Next APK release checklist
 
-- [ ] Create an original adaptive launcher icon matching the studio interface. Use the dark navy background, mint-to-cyan waveform and the same clean musical styling as the app header. Check round and square launcher masks and legibility at small sizes before shipping the APK.
+- [x] Add an adaptive launcher icon with the studio's dark navy background and mint-to-cyan waveform.
+- [ ] Check the icon on a device with round and square launcher masks and at small sizes before shipping the APK.
 
 The APK bundles the web build, including the app's offline assets. Android System WebView serves the files through an app-local HTTPS origin. The launcher requires Android 8.0 or later with an up-to-date System WebView. Android's document picker opens local audio and chooses where to save exported files.
 

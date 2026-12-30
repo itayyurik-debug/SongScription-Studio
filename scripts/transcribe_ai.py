@@ -409,6 +409,7 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         target = model_settings.get("instrument","")
         isolated = (model_settings.get("engine")=="ensemble" and mode=="exact" and band!="true"
                     and target not in ("","piano","acoustic-piano","upright-piano"))
+        mix = None
         if isolated:
             from ensemble import track
             profile = model_settings.get("profile") or {}
@@ -427,11 +428,13 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         else:
             pitched=harmonic_audio(y) if mode=="arrangement" else y
             notes, engine, warning = local_notes(original, sr, pitched, model_settings, progress, dest)
-            if mode=="arrangement" and needs_focus(notes):
+            if mode=="arrangement" and band!="true" and needs_focus(notes):
+                from mix_voices import arrange_mix
+                progress(68, "Following melody and bass independently")
+                voices = arrange_mix(pitched)
+                if any(n["part"]=="melody" for n in voices) and any(n["part"]=="accompaniment" for n in voices):
+                    mix = voices
                 notes=[n for n in notes if n['pitch']>=32 and n['duration']>=.065]
-                melody_candidates=piano_line(notes)
-            else:
-                melody_candidates=None
         focus = (mode=="exact" and band!="true" and not cloud and
                  model_settings.get("instrument") in ("piano","acoustic-piano","upright-piano") and
                  (model_settings.get("engine")=="ensemble" or
@@ -447,17 +450,20 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
         harmony_notes = [] if isolated else notes
         if engine.startswith(("Demucs", "MuScriptor")):
             harmony_notes, _ = extract_notes(y, lambda *_: None)
+        if mix:
+            notes = mix
         key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
         if mode == "arrangement" and not cloud:
             progress(80, "Arranging the melody and accompaniment")
-        melody = (piano_line(notes) if focus else
-                  melody_candidates if mode=="arrangement" and not cloud and melody_candidates else
-                  select_melody(attack_groups(notes)))
-        if focus and not melody:
-            melody = select_melody(attack_groups(notes))
-        lead = lead_notes(notes, melody, measures)
-        if not cloud:
-            notes = score_notes(notes, measures, mode, melody)
+        if mix:
+            lead = [n for n in notes if n["part"]=="melody"]
+        else:
+            melody = piano_line(notes) if focus else None
+            if not melody:
+                melody = select_melody(attack_groups(notes))
+            lead = lead_notes(notes, melody, measures)
+            if not cloud:
+                notes = score_notes(notes, measures, mode, melody)
         if mode != "exact":
             measures, chords = trim_chart_tail(y, measures, chords, notes)
         progress(88, "Finding repeated phrases")

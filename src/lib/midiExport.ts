@@ -100,7 +100,8 @@ export function generateMidiBytes(
   } else {
     // Single instrument: melody on channel 0, chords on channel 1
     for (const n of notes) {
-      addNote(n.startTime, n.duration, n.pitch, Math.round(n.velocity * 100) + 20, 0);
+      const gain = n.part === 'accompaniment' ? .8 : 1;
+      addNote(n.startTime, n.duration, n.pitch, Math.max(1, Math.min(127, Math.round(n.velocity * 127 * gain))), 0);
     }
     for (const c of chords) {
       const vel = 70;

@@ -71,7 +71,8 @@ function decodeFrames(levels:Float32Array,attacks:Float32Array,count:number,dura
   return notes;
 }
 
-export async function offlineNotes(buffer:AudioBuffer,progress:(percent:number,step:string)=>void) {
+export async function offlineNotes(buffer:AudioBuffer,progress:(percent:number,step:string)=>void,
+    samples?:Float32Array) {
   const root=new URL(import.meta.env.BASE_URL+'offline/',document.location.href);
   progress(5,'Loading the on-device model');
   const ort:Onnx=await import(/* @vite-ignore */ new URL('ort.wasm.min.mjs',root).href);
@@ -79,12 +80,15 @@ export async function offlineNotes(buffer:AudioBuffer,progress:(percent:number,s
   ort.env.wasm.wasmPaths=root.href;
   const session=await ort.InferenceSession.create(new URL('nmp.onnx',root).href,{executionProviders:['wasm']});
   try{
-    const context=new OfflineAudioContext(1,Math.ceil(buffer.duration*sampleRate),sampleRate);
-    const input=context.createBufferSource();
-    input.buffer=buffer;
-    input.connect(context.destination);
-    input.start();
-    const data=(await context.startRendering()).getChannelData(0);
+    let data=samples;
+    if (!data) {
+      const context=new OfflineAudioContext(1,Math.ceil(buffer.duration*sampleRate),sampleRate);
+      const input=context.createBufferSource();
+      input.buffer=buffer;
+      input.connect(context.destination);
+      input.start();
+      data=(await context.startRendering()).getChannelData(0);
+    }
     const count=Math.ceil(data.length/hop);
     const levels=new Float32Array(count*pitches);
     const attacks=new Float32Array(count*pitches);

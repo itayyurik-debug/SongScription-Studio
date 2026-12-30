@@ -162,8 +162,8 @@ export function leadLayout(song:SongAnalysis,expanded=false) {
 
 export function leadPlaybackNotes(song:SongAnalysis,expanded:boolean,instrumentId?:string):Note[] {
   const notes=leadNotes(song,instrumentId);
-  // A folded page shares notation, while Exact retains the actual sound of each visit.
-  if(song.mode==='exact')return notes;
+  // Folding a page must not replace the performance on later visits.
+  if(song.mode==='exact'||song.mode==='arrangement')return notes;
   const {displayBySource}=leadLayout(song,expanded);
   if([...displayBySource].every(([id,bar])=>id===bar.id))return notes;
 

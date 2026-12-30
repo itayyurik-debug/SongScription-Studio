@@ -3,6 +3,7 @@ import type {Change} from '../components/Timeline';
 import {detectChordFromPitches, detectKey, formatChordSymbol, pitchClass} from './musicTheory';
 import {getPresetByValue} from './rhythm';
 import {offlineNotes} from './offlineNotes';
+import {followOfflineMix, prepareOfflineMix} from './offlineMix';
 
 interface Attack {time: number; strength: number}
 
@@ -163,6 +164,25 @@ function automaticChanges(attacks:Attack[],notes:Note[],duration:number) {
       support:scores.filter(other=>other.label===proposal.label && Math.abs(other.bpm-proposal.bpm)<2).length,
     })).sort((a,b)=>b.support-a.support || b.proposal.score-a.proposal.score);
     if(ranked[0].support>=2) timing=ranked[0].proposal;
+  }
+  // Equal bar lengths can conceal a different beat unit. Compare how tightly
+  // pitched attacks cluster on each subdivision, independent of pickup phase.
+  if(['3/4','4/4'].includes(timing.label)){
+    const opening=notes.filter(n=>n.startTime<origin+24 && n.pitch>=52);
+    const pulse=(bpm:number,subdivision:number)=>{
+      let sin=0,cos=0;
+      for(const note of opening){
+        const angle=2*Math.PI*note.startTime*subdivision*bpm/60;
+        sin+=Math.sin(angle);cos+=Math.cos(angle);
+      }
+      return Math.hypot(sin,cos)/Math.max(1,opening.length);
+    };
+    const clarity=(bpm:number)=>pulse(bpm,4)+.5*pulse(bpm,2)+.25*pulse(bpm,1);
+    const triple=timing.label==='3/4';
+    const alternative=Math.round(timing.bpm*(triple?4/3:3/4)*2)/2;
+    if(opening.length>=24 && alternative>=60 && alternative<=180 &&
+        clarity(alternative)>Math.max(.42,clarity(timing.bpm)+.2))
+      timing={...timing,label:triple?'4/4':'3/4',bpm:alternative};
   }
   let start=origin;
   const changes: (Change & {pickup?:number})[]=[
@@ -334,18 +354,34 @@ function splitSections(bars: Measure[], lead: Note[]): Section[] {
 
 export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:Mode, fullBand:boolean,
     timeline:Change[], progress:(percent:number,step:string)=>void): Promise<SongAnalysis> {
-  const detected = await offlineNotes(buffer,progress);
+  let harmonic: Float32Array | undefined;
+  if (mode === 'arrangement') {
+    progress(2,'Preparing the harmonic mix');
+    harmonic = await prepareOfflineMix(buffer, fraction => progress(2 + 12 * fraction,'Softening percussion'));
+  }
+  let detected = await offlineNotes(buffer, harmonic
+    ? (percent, step) => progress(14 + .77 * percent, step)
+    : progress, harmonic);
+  let arrangement: Note[] | undefined;
+  if (harmonic && !fullBand) {
+    progress(81,'Following melody and bass independently');
+    const voices = await followOfflineMix(harmonic);
+    if (voices.some(note => note.part === 'melody') && voices.some(note => note.part === 'accompaniment')) {
+      arrangement = voices;
+    }
+    detected = detected.filter(note => note.pitch >= 32 && note.duration >= .065);
+  }
   progress(87,'Estimating timing and harmony');
   await new Promise(resolve => setTimeout(resolve,0));
-  const attacks = attacksFromAudio(buffer,detected);
-  const leadNotes = leadLine(detected);
+  const attacks = attacksFromAudio(buffer,arrangement??detected);
+  const leadNotes = arrangement?.filter(note => note.part === 'melody') ?? leadLine(detected);
   const globalKey = detectKey(detected.map(note => pitchClass(note.pitch)));
   const measures: Measure[] = [];
   const chords: Chord[] = [];
   let noteIndex = 0;
   let active: Note[] = [];
   const automatic=timeline.length===1 && !timeline[0].bpm && timeline[0].meter==='auto';
-  const changes: (Change & {pickup?:number})[]=automatic?automaticChanges(attacks,detected,buffer.duration):timeline;
+  const changes: (Change & {pickup?:number})[]=automatic?automaticChanges(attacks,arrangement??detected,buffer.duration):timeline;
   for (const [i,change] of changes.entries()) {
     const stop = changes[i + 1]?.at ?? buffer.duration;
     const inferred=inferTiming(attacks,detected,change.at,Math.min(change.at+16,stop),change.bpm,change.meter);
@@ -382,7 +418,9 @@ export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:
       measures.push({
         id:'m-' + measures.length,index:measures.length,startTime,endTime,bpm,key,scale,grouping,timeSignature,
         beatTimes,beats,partial:endTime-startTime < unit * numerator - .02,
-        chords:barChords,notes:active.filter(note => note.startTime >= startTime),
+        chords:barChords,notes:arrangement
+          ? arrangement.filter(note => note.startTime >= startTime && note.startTime < endTime)
+          : active.filter(note => note.startTime >= startTime),
       });
       startTime = endTime;
     }
@@ -396,13 +434,14 @@ export async function transcribeOffline(buffer: AudioBuffer, title:string, mode:
       ...note,id:chord.id + '-' + note.pitch,startTime:chord.startTime,endTime:chord.endTime,
       duration:chord.duration,part:'accompaniment' as const,
     })));
-  const notes = (mode === 'exact' ? detected : mode === 'arrangement' ? [...leadNotes,...accompaniment] : accompaniment)
+  const notes = (arrangement ?? (mode === 'exact' ? detected
+    : mode === 'arrangement' ? [...leadNotes,...accompaniment] : accompaniment))
     .sort((a,b) => a.startTime - b.startTime || a.pitch - b.pitch);
   const first = measures[0];
   if (!first) throw Error('The recording is too short to analyze.');
   progress(100,'Lead sheet ready');
   return {
-    id:'offline',title,mode,engine:'Basic Pitch · On device',fullBand,
+    id:'offline',title,mode,engine:arrangement ? 'Studio Two-Voice · On device' : 'Basic Pitch · On device',fullBand,
     bpm:first.bpm!,key:first.key!,scale:first.scale as SongAnalysis['scale'],timeSignature:first.timeSignature,
     duration:buffer.duration,notes,leadNotes,chords,sections,onsets:attacks.map(event => event.time),
   };

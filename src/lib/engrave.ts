@@ -199,7 +199,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
     const used=firstAllowance+row.reduce((sum,item,i)=>sum+item.width+(i?columnAllowance(item,row[i-1]):0),0);
     const width=Math.max(idealWidth,used+leftMargin+rightMargin);
     const mark=options.marks?.get(row[0].bar.id);
-    const boxedMark=row.some(item=>!!options.marks?.get(item.bar.id)?.label);
+    const boxedMark=row.some(item=>!!item.bar.solo||!!options.marks?.get(item.bar.id)?.label);
     const hasEnding=row.some(item=>options.marks?.get(item.bar.id)?.ending);
     const upperPitch=clefs[0]==='bass'?57:77;
     const pitches=row.flatMap(item=>item.parts.flatMap(part=>part.flatMap(event=>event.tones.map(t=>t.pitch+shift))));
@@ -334,7 +334,11 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
         ctx.fillText(String(bar.index+1),x,staffY+32);
       }
       let headingWidth=0;
-      if(lead && rehearsal?.first && rehearsal.label){
+      if(bar.solo){
+        ctx.setFont('Arial',10,'bold');
+        ctx.fillText(bar.solo,x+4,13);
+        headingWidth=ctx.measureText(bar.solo).width+9;
+      }else if(lead && rehearsal?.first && rehearsal.label){
         ctx.setFont('Georgia',11,'bold');
         headingWidth=Math.max(18,ctx.measureText(rehearsal.label).width+9);
         ctx.beginPath();

@@ -1,6 +1,7 @@
 import type {SongAnalysis} from '../types';
-import {barRange,chart,foldedMeasures,fmt,leadLayout,leadNotes,symbols,timing} from './chart';
+import {barRange,chart,foldedMeasures,leadLayout,leadNotes,timing} from './chart';
 import {engrave} from './engrave';
+import {chordChartRows} from './chordChart';
 import {notation,fifths,matchScoreTies} from './notation';
 import {getInstrument,midiToNoteName} from './musicTheory';
 import {jsPDF} from 'jspdf';
@@ -69,47 +70,44 @@ export function exportMusicXML(song:SongAnalysis, filename='score.musicxml',shif
 
 export function exportPDF(song:SongAnalysis, filename='chart.pdf'){
   const pdf=new jsPDF();
-  let y=20;
-  function check(height:number){
-    if(y+height>278){pdf.addPage();y=20}
-  }
-  function textLine(text:string,size:number,color:string){
-    pdf.setFontSize(size).setTextColor(color);
-    for(const line of pdf.splitTextToSize(text,175)){
-      check(8);pdf.text(line,17,y);y+=7;
-    }
-  }
-  // Use browser text rendering for names outside the built-in PDF font.
+  const margin=16;
+  const width=pdf.internal.pageSize.getWidth()-2*margin;
+  const bottom=pdf.internal.pageSize.getHeight()-margin;
+  const barWidth=width/4;
+  const rowHeight=17;
+  let y=31;
+
+  // Use browser text rendering for titles outside the built-in PDF font.
   const canvas=document.createElement('canvas');
   canvas.width=1520;canvas.height=90;
   const ctx=canvas.getContext('2d')!;
-  ctx.font='bold 56px Segoe UI, sans-serif';
-  ctx.fillStyle='#152132';ctx.fillText(song.title,0,65,1500);
-  pdf.addImage(canvas.toDataURL(),'PNG',17,10,174,10.3);
-  y=29;
-  textLine('Song order    '+orderText(song),12,'#11675a');
-  for(const visits of chart(song).groups){
-    const first=visits[0];
-    check(37);y+=4;
-    textLine(barRange(first)+(visits.length>1?'  x'+visits.length:'')+'     '+visits.map(s=>fmt(s.startTime)).join('   '),14,'#11675a');
-    let previous='',col=0;
-    for(const m of foldedMeasures(visits)){
-      if(timing(m)!==previous){
-        if(col)y+=18;
-        col=0;previous=timing(m);check(26);textLine(previous,10,'#405066');
+  ctx.font='bold 56px Georgia, serif';
+  ctx.fillStyle='#111';ctx.fillText(song.title,0,65,canvas.width);
+  pdf.addImage(canvas.toDataURL(),'PNG',margin,margin-3,width,width*canvas.height/canvas.width);
+
+  const rows=chordChartRows(song);
+  for(const [i,row] of rows.entries()){
+    if(y+rowHeight>bottom){pdf.addPage();y=margin;}
+    pdf.setDrawColor('#353535').setLineWidth(.23);
+    row.forEach(({bar,repeated,spans,meter},column)=>{
+      const x=margin+barWidth*column;
+      pdf.line(x,y,x,y+12);
+      const detail=[column===0?String(bar.index+1):'',meter].filter(Boolean).join('   ');
+      if(detail)pdf.setFont('helvetica','normal').setFontSize(8).setTextColor('#494949').text(detail,x+2,y+3);
+      pdf.setTextColor('#111');
+      if(repeated){
+        pdf.setFont('times','normal').setFontSize(14).text('%',x+barWidth/2,y+9,{align:'center'});
+      }else{
+        const chords=spans.map(({symbol})=>symbol.replace(/♯/g,'#').replace(/♭/g,'b')).join('   ');
+        pdf.setFont('helvetica','bold').setFontSize(14);
+        pdf.setFontSize(Math.min(14,14*(barWidth-4)/Math.max(1,pdf.getTextWidth(chords))));
+        pdf.text(chords,x+2,y+9);
       }
-      check(16);
-      const x=17+44*col;
-      const chord=symbols(m);
-      const size=Math.min(14, Math.max(7,14*38/Math.max(1,pdf.setFontSize(14).getTextWidth(chord))));
-      pdf.setDrawColor('#bccbd5').line(x,y-3,x,y+10);
-      const barLabel=String(m.index+1)+(m.ending?'  Ending '+m.ending.number:'');
-      pdf.setFontSize(8).setTextColor('#687681').text(barLabel,x+2,y);
-      pdf.setFontSize(size).setTextColor('#162336').text(chord,x+2,y+6,{maxWidth:40});
-      col=(col+1)%4;
-      if(!col)y+=18;
-    }
-    if(col)y+=18;
+    });
+    const end=margin+barWidth*row.length;
+    pdf.line(end,y,end,y+12);
+    if(i===rows.length-1)pdf.line(end-1,y,end-1,y+12);
+    y+=rowHeight;
   }
   downloadBlob(pdf.output('blob'),filename);
 }

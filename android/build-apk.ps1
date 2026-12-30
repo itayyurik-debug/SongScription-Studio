@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $manifest = Join-Path $PSScriptRoot 'AndroidManifest.xml'
 $activity = Join-Path $PSScriptRoot 'src/studio/songscription/StudioActivity.java'
+$resources = Join-Path $PSScriptRoot 'res'
 $dist = Join-Path $root 'dist'
 $BuildTools = (Resolve-Path -LiteralPath $BuildTools).Path
 $AndroidJar = (Resolve-Path -LiteralPath $AndroidJar).Path
@@ -43,6 +44,7 @@ $assetRoot = Join-Path $build 'assets'
 $webAssets = Join-Path $assetRoot 'web'
 $classDir = Join-Path $build 'classes'
 $dexDir = Join-Path $build 'dex'
+$compiledResources = Join-Path $build 'resources.zip'
 $unsigned = Join-Path $build 'unsigned.apk'
 $aligned = Join-Path $build 'aligned.apk'
 $signed = Join-Path $build 'signed.apk'
@@ -63,8 +65,10 @@ try {
         ForEach-Object { $_.FullName })
     Invoke-Checked (Join-Path $BuildTools 'd8.bat') (@('--release', '--min-api', '26', '--lib',
         $AndroidJar, '--output', $dexDir) + $classes)
-    Invoke-Checked (Join-Path $BuildTools 'aapt2.exe') @('link', '-o', $unsigned,
-        '--manifest', $manifest, '-I', $AndroidJar)
+    $resourceTool = Join-Path $BuildTools 'aapt2.exe'
+    Invoke-Checked $resourceTool @('compile', '--dir', $resources, '-o', $compiledResources)
+    Invoke-Checked $resourceTool @('link', '-o', $unsigned,
+        '--manifest', $manifest, '-I', $AndroidJar, $compiledResources)
     Push-Location $dexDir
     try {
         Invoke-Checked 'jar.exe' @('uf', $unsigned, 'classes.dex', '-C', $build, 'assets')

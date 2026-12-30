@@ -38,6 +38,7 @@ export interface Section {
 }
 
 export interface Measure {
+  solo?: string;
   key?: string;
   scale?: string;
   bpm?: number;

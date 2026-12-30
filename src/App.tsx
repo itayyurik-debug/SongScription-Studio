@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import {refineArrangement} from './lib/arrangement';
 import { AudioLines, ArrowLeft } from 'lucide-react';
 import {Step1_SourceInput, Step2_InstrumentSelector, Step3_TranscriptionMode, Step4_StudioWorkspace} from './components';
 import { Timeline, detect, type Change } from './components/Timeline';
@@ -113,8 +114,8 @@ export default function App(){
       setBusy(true); setProgress({percent:0,currentStep:'Preparing the recording'});
       try {
         const {transcribeOffline}=await import('./lib/offlineTranscription');
-        setSong(await transcribeOffline(buffer,title,mode,band,timeline,
-          (percent,currentStep)=>setProgress({percent,currentStep})));
+        setSong(refineArrangement(await transcribeOffline(buffer,title,mode,band,timeline,
+          (percent,currentStep)=>setProgress({percent,currentStep})),buffer));
         go(4);
       } catch(e) {
         setError(e instanceof Error?e.message:'Analysis failed.');
@@ -139,7 +140,7 @@ export default function App(){
         const data=await status.json();
         if(!status.ok || data.error) throw Error(data.error || 'Unable to check progress.');
         if(data.analysis){
-          setSong({...data.analysis,title}); go(4); return;
+          setSong(refineArrangement({...data.analysis,title},buffer)); go(4); return;
         }
         setProgress(data);
         await new Promise(resolve=>setTimeout(resolve,650));

@@ -11,14 +11,12 @@ interface Props {
   now?:number; running?:boolean; onSeek?:(t:number)=>void;
   expanded?:boolean; lead?:boolean;
 }
-const PAGE_SIZE=16;
-const LEAD_PAGE_SIZE=64;
 const SCORE_SIZES=[65,80,100,125];
 
 function Sheet({analysis,instrumentId,transposedView,now=0,running=false,onSeek,expanded=false,lead=false}:Props){
   const paper=useRef<HTMLDivElement>(null);
   const systems=useRef<System[]>([]);
-  const [page,setPage]=useState(0);
+  const wasRunning=useRef(false);
   const [width,setWidth]=useState(0);
   const [zoom,setZoom]=useState(0);
   const [failed,setFailed]=useState(false);
@@ -28,11 +26,6 @@ function Sheet({analysis,instrumentId,transposedView,now=0,running=false,onSeek,
   const activeBar=activeVisit?.measures.find(bar=>bar.startTime<=now&&now<bar.endTime);
   const displayBar=activeBar&&(layout?.displayBySource.get(activeBar.id)??activeBar);
   const notes=useMemo(()=>analysis?(lead?leadNotes(analysis,instrumentId):analysis.notes):[],[analysis,lead,instrumentId]);
-  const pageSize=lead?LEAD_PAGE_SIZE:PAGE_SIZE;
-  const current=displayBar?bars.indexOf(displayBar):-1;
-  const activePage=Math.floor(Math.max(0,current)/pageSize);
-  const pageCount=Math.max(1,Math.ceil(bars.length/pageSize));
-  const visible=running?activePage:Math.min(page,pageCount-1);
 
   useLayoutEffect(()=>{
     if(!paper.current)return;
@@ -45,36 +38,29 @@ function Sheet({analysis,instrumentId,transposedView,now=0,running=false,onSeek,
     const inst=getInstrument(instrumentId);
     if(!analysis||!target||!inst||!width)return;
     try{
-      const first=visible*pageSize;
-      const end=first+pageSize;
-      const data=bars.slice(first,end);
-      systems.current=engrave(target,data,notes,inst,transposedView,
-        {lead,marks:layout?.marks,previous:bars[first-1],next:bars[end],
+      systems.current=engrave(target,bars,notes,inst,transposedView,
+        {lead,marks:layout?.marks,
           screenWidth:width,screenScale:zoom?zoom/100:.8,fitWidth:zoom===0});
       setFailed(false);
     }catch(e){
       console.error('Score rendering failed',e);
       systems.current=[];setFailed(true);
     }
-  },[pageSize,visible,width,zoom,analysis,bars,notes,layout,lead,instrumentId,transposedView]);
+  },[width,zoom,analysis,bars,notes,layout,lead,instrumentId,transposedView]);
 
   useLayoutEffect(()=>{
-    if(current>=0)setPage(activePage);
-  },[current,activePage]);
-
-  useLayoutEffect(()=>{
-    const bar=bars[current];
+    const bar=displayBar;
     const sys=systems.current.find(s=>s.columns.some(column=>column.bar===bar));
     const column=sys?.columns.find(item=>item.bar===bar);
     const target=paper.current;
     if(!target)return;
     let cursor=target.querySelector<HTMLElement>('.score-cursor');
-    if(!sys || !column || !activeBar){cursor?.remove();return}
+    if(!bar || !sys || !column || !activeBar){cursor?.remove();return}
     if(!cursor){cursor=document.createElement('div');cursor.className='score-cursor'}
-    if(cursor.parentElement!==sys.box){
-      sys.box.append(cursor);
-      if(running)sys.box.scrollIntoView({block:'nearest',inline:'nearest'});
-    }
+    const changedSystem=cursor.parentElement!==sys.box;
+    if(changedSystem)sys.box.append(cursor);
+    if(running && (changedSystem || !wasRunning.current))sys.box.scrollIntoView({block:'nearest',inline:'nearest'});
+    wasRunning.current=running;
     const relative=(now-activeBar.startTime)/(activeBar.endTime-activeBar.startTime);
     const x=interpolate(column.anchors,bar.startTime+relative*(bar.endTime-bar.startTime),'time');
     if(running && target.scrollWidth>target.clientWidth){
@@ -122,16 +108,10 @@ function Sheet({analysis,instrumentId,transposedView,now=0,running=false,onSeek,
         </select>
       </label>
       <div className="tabs">
-        {pageCount>1 && <>
-          <button disabled={visible===0} onClick={()=>{setPage(visible-1);onSeek?.(bars[(visible-1)*pageSize].startTime)}}>Previous</button>
-          <small>Page {visible+1} of {pageCount}</small>
-          <button disabled={visible+1>=pageCount}
-            onClick={()=>{setPage(visible+1);onSeek?.(bars[(visible+1)*pageSize].startTime)}}>Next</button>
-        </>}
         <button onClick={print}>Print score</button>
       </div>
     </div>
-    {failed && <div role="alert">Could not engrave this page. The full performance is available in Piano roll.</div>}
+    {failed && <div role="alert">Could not engrave this score. The full performance is available in Piano roll.</div>}
     <div ref={paper} className="score-paper" onClick={e=>{
       const sys=systems.current.find(s=>s.box.contains(e.target as Node));
       if(!sys)return;
