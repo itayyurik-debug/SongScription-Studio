@@ -104,9 +104,23 @@ def follow(keys, energy, duration, bass):
     return notes
 
 
+def bass_line(keys, energy, duration):
+    """Keep ensemble bass in a playable left-hand register in Arrangement."""
+    # Combine competing octave hypotheses before tracking, so a changing
+    # harmonic balance on one sustained key cannot generate octave jumps.
+    start = 36 - int(keys[0])
+    pooled = energy[:,start:].copy()
+    for i in range(start):
+        j = i + 12 - start
+        lo,hi = energy[:,i],pooled[:,j].copy()
+        pooled[:,j] = np.maximum(lo,hi) + .65*np.minimum(lo,hi)
+    return follow(keys[start:],pooled,duration,True)
+
+
 def arrange_mix(y):
     voices=[]
     for low,high,bass in [(53,88,False),(28,50,True)]:
         keys,energy=salience(y,low,high,bass)
-        voices.extend(follow(keys,energy,len(y)/SR,bass))
+        duration = len(y)/SR
+        voices.extend(bass_line(keys,energy,duration) if bass else follow(keys,energy,duration,False))
     return sorted(voices,key=lambda n:n['startTime'])

@@ -36,13 +36,97 @@ def spectrum(y):
     return np.concatenate(frames)
 
 
+def piano_descriptors(y, raw):
+    """Relative attack, octave and harmonic evidence, independent of song position."""
+    times = np.array([n["startTime"] for n in raw])
+    keys = np.array([n["pitch"] for n in raw])
+    power = np.array([n["velocity"]**2 for n in raw])
+    # Short FFT frames on either side of the attack. Work in small batches.
+    offsets = np.arange(-1024,1024)
+    window = np.hanning(len(offsets)).astype("f")
+    order = times.argsort()
+    sorted_times = times[order]
+    rows = []
+    for base in range(0,len(raw),64):
+        stamps = times[base:base+64,None]+np.array([-.055,.028,.069,.12])
+        samples = np.rint(stamps*SR).astype(int)[:,:,None]+offsets
+        frames = y[np.clip(samples,0,len(y)-1)]*((samples>=0)&(samples<len(y)))
+        spectra = abs(rfft(frames*window,4096,axis=-1))
+        for j,spectrum in enumerate(spectra):
+            i = base+j
+            n = raw[i]
+            hz = 440*2**((keys[i]-69)/12)
+            bins = np.rint(hz*4096/SR*np.arange(1,7)).astype(int)
+            partials = spectrum[:,np.clip(bins[:,None]+np.arange(-1,2),0,2048)].max(axis=2)
+            partials[:,bins>=2048] = 0
+            before,attack,body,tail = partials
+            level = np.maximum(attack,body)
+            scale = spectrum[1:3].max()+1e-6
+            left, right = sorted_times.searchsorted([times[i]-.55,times[i]+.55])
+            context = order[left:right]
+            near = context[abs(times[context]-times[i])<.048]
+            nearby = power[near]
+            intervals = keys[near]-keys[i]
+            rivals = [nearby[intervals==d].max(initial=0) for d in (-24,-19,-12,12,19,24)]
+            peak = power[context].max()+1e-6
+            rise = np.maximum(level-before,0)/scale
+            rows.append([n["confidence"],power[i]/peak,min(.4,n["duration"]),
+                         *[v/peak for v in rivals],*rise,level[0]/scale,
+                         np.linalg.norm(level[1::2])/scale,np.linalg.norm(level[2::2])/scale,
+                         np.linalg.norm(tail)/scale,np.linalg.norm(before)/scale,
+                         min(1.,np.linalg.norm(attack)/(np.linalg.norm(body)+1e-6))])
+    return np.asarray(rows)
+
+
+# Regularized logistic classifier, trained with clean, reverberant and noisy
+# attacks. Only relative measurements are inputs, never a pitch or timestamp.
+_CLEAN = np.array([
+    -8.373715, 9.400059, 9.690244, -4.412780, -3.325624, 1.958074,
+    -7.404076, -.949079, -19.376417, 15.134977, .403325, 3.837189,
+    13.583996, -2.040829, 2.545135, -3.813095, -4.628657, -5.601260,
+    5.305943, -3.140971, .121139, 4.322757])
+
+
+# Broader fit across three piano timbres with the same augmentations.
+_MULTI = np.array([
+    -15.507909, 3.941992, 8.781946, -7.399864, -.850618, -1.553857,
+    -4.597098, 1.447851, -12.371127, 4.775024, 3.682545, 4.305950,
+    16.879311, 9.296030, 4.779823, -9.717400, -5.685268, -7.576717,
+    .432986, -.785283, 3.373068, 11.857032])
+
+
+def clean_attacks(y, raw):
+    features = piano_descriptors(y, raw)
+    scores = features @ _CLEAN[1:] + _CLEAN[0]
+    # A substantial increase over the native confident set can indicate
+    # that the narrow fit mistakes bright upper partials for new keys.
+    confident = sum(n["confidence"]>=.8 for n in raw)
+    if np.count_nonzero(scores > 0) > 1.03*confident:
+        scores = features @ _MULTI[1:] + _MULTI[0]
+    if np.count_nonzero(scores > 0) < .5*len(raw) or not np.any(features[:,15]):
+        # Poor fit: preserve the previous conservative selection.
+        return [dict(n) for n in raw if n['confidence']>=.8]
+    result = []
+    last = {}
+    for n, score in sorted(zip(raw, scores), key=lambda pair: pair[0]["startTime"]):
+        if score <= 0:
+            continue
+        # Compensate one native analysis hop without overlapping a reattack.
+        onset = max(last.get(n['pitch'],0.), n['startTime']-256/SR)
+        if onset >= n['endTime']:
+            continue
+        result.append(dict(n,startTime=onset,duration=n['endTime']-onset))
+        last[n['pitch']] = n['endTime']
+    return result
+
+
 def piano_events(y, raw):
     # On clean piano takes the native template fit is much more reliable
     # than a second, short-window peak search, particularly below middle C.
     if (len(raw)>=40 and not needs_focus(raw)
             and all(n.get('id','').startswith('native-') for n in raw)
             and sum(n['confidence']>=.9 for n in raw)>=.74*len(raw)):
-        return [dict(n) for n in raw if n['confidence']>=.8]
+        return clean_attacks(y, raw)
     energy = spectrum(y)
     # Delayed maxima tolerate the slight attack spread of acoustic chords.
     mag = maximum_filter1d(energy,3,axis=0)
@@ -123,6 +207,113 @@ def piano_events(y, raw):
     check_releases(y,result)
     recover_attacks(energy, result, raw, len(y)/SR)
     recover_runs(energy,result)
+    if needs_focus(raw):
+        # A partial of an ensemble bass can look like a new piano key.
+        # Recheck ambiguous lower attacks against both sides of the onset.
+        weak = [n for n in result if n["pitch"]<60 and n["confidence"]<.72
+                and n["id"].startswith("hammer-")]
+        rejected = set()
+        if weak:
+            for n,row in zip(weak,piano_descriptors(y,weak)):
+                fundamental, second = row[9:11]
+                if fundamental<.20 or (fundamental<.46 and second<.32):
+                    rejected.add(n["id"])
+        result = [n for n in result if n["id"] not in rejected]
+    return clarify_runs(y,result)
+
+
+def clarify_runs(y, events):
+    """Refit fast, regular single-voice phrases on a local pulse grid."""
+    if len(events)<12:
+        return events
+    result = []
+    start = 0
+    while start<len(events):
+        end = start
+        while end<len(events):
+            n = events[end]
+            if not 51<=n["pitch"]<=88 or (end>start and
+                    n["startTime"]-events[end-1]["startTime"]>.23):
+                break
+            if end>=start+2 and n["startTime"]-events[end-2]["startTime"]<.05:
+                break
+            end += 1
+        end = max(end,start+1)
+        line = events[start:end]
+        if len(line)>=12:
+            limit = events[end]["startTime"] if end<len(events) else len(y)/SR
+            revised = pulse_line(y,line,limit)
+            if not result or revised[0]["startTime"]>=result[-1]["startTime"]:
+                line = revised
+        result.extend(line)
+        start = end
+    return result
+
+
+def pulse_line(y, line, limit):
+    times = np.array([n["startTime"] for n in line])
+    pitches = np.array([n["pitch"] for n in line])
+    if np.percentile(pitches,95)-np.percentile(pitches,5)>14 or np.mean(np.diff(times)<.035)>.12:
+        return line
+    periods = np.arange(.068,.151,.00025)
+    phase = np.exp(2j*np.pi*(times[:160,None]-times[0])/periods).mean(axis=0)
+    peak = abs(phase).argmax()
+    step = periods[peak]
+    if abs(phase[peak])<.41 or abs(np.median(np.diff(times))-step)>.024:
+        return line
+    first = times[0]+np.angle(phase[peak])*step/(2*np.pi)
+    grid = np.arange(first,min(limit-.035,times[-1]+1.4*step),step)
+    if len(grid)<.9*len(line) or len(grid)>1.25*len(line):
+        return line
+    keys = np.arange(51,89)
+    bins = np.rint(440*2**((keys[:,None]-69)/12)*np.arange(1,6)*4096/SR).astype(int)
+    def harmonics(lag):
+        centers = np.rint((grid+lag*step)*SR).astype(int)
+        window = np.hanning(1600).astype('f')
+        parts = []
+        for i in range(0,len(grid),64):
+            pos = centers[i:i+64,None]+np.arange(-800,800)
+            frames = y[pos.clip(0,len(y)-1)]*((pos>=0)&(pos<len(y)))
+            parts.append(abs(rfft(frames*window,4096,axis=1))[:,bins])
+        return np.concatenate(parts)
+    prior = harmonics(-.16)
+    current = harmonics(.46)
+    energy = (np.maximum(current-.2*prior,0)**.75).sum(axis=2)
+    predicted = keys[energy.argmax(axis=1)]
+    strengths = energy.max(axis=1)
+    # Only accept a pulse track corroborated by most original attacks.
+    indices = np.clip(np.rint((times-first)/step).astype(int),0,len(grid)-1)
+    if np.mean(predicted[indices]==pitches)<.66:
+        return line
+    floor = np.median(strengths)*.28
+    center = np.median(pitches)
+    velocity = float(np.median([v["velocity"] for v in line]))
+    result = []
+    for j,(t,p) in enumerate(zip(grid,predicted)):
+        nearby = np.flatnonzero(indices==j)
+        if len(nearby)>1 and np.ptp(pitches[nearby])>=7 and min(line[k]["confidence"] for k in nearby)>.72:
+            result.extend(line[k] for k in nearby)
+            continue
+        matches = nearby[pitches[nearby]==p]
+        if strengths[j]<=floor or (not len(matches) and
+                (abs(p-center)>9 or (j and p==predicted[j-1]))):
+            result.extend(line[k] for k in nearby)
+            continue
+        if len(matches):
+            n = line[matches[0]]
+            onset = max(0,float(.7*t+.3*n["startTime"]))
+            stop = min(limit,onset+min(step,max(.55*step,n["duration"])))
+            if stop>onset:
+                result.append(dict(n,startTime=onset,endTime=stop,duration=stop-onset))
+        else:
+            onset = max(0,float(t))
+            stop = min(limit,onset+step*.92)
+            if stop>onset:
+                n = note_event(int(p),onset,stop,.72)
+                n.update(id='pulse-'+str(line[0]['id'])+'-'+str(j),velocity=velocity)
+                result.append(n)
+    if not result or any(a["startTime"]>b["startTime"] for a,b in zip(result,result[1:])):
+        return line
     return result
 
 

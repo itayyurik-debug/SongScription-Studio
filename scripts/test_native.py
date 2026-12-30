@@ -21,6 +21,27 @@ class PianoTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"check mix"):
                 piano_events(np.zeros(22050),raw)
 
+    def test_clean_attacks_preserve_releases_and_do_not_overlap(self):
+        from piano_focus import clean_attacks
+        from notes import note_event
+        raw=[note_event(48,0,.12,.95),note_event(48,.12,.30,.95),note_event(62,.45,.6,.95)]
+        features=np.zeros((3,21))
+        features[:,0:2]=1
+        features[:,15]=.2
+        with patch("piano_focus.piano_descriptors",return_value=features):
+            result=clean_attacks(np.ones(22050),raw)
+        self.assertEqual([n["endTime"] for n in result],[.12,.30,.6])
+        self.assertEqual(result[1]["startTime"],.12)
+        self.assertLess(result[2]["startTime"],.45)
+        self.assertEqual(raw[2]["startTime"],.45)
+
+    def test_pulse_line_preserves_silent_holes(self):
+        from piano_focus import clarify_runs
+        from notes import note_event
+        raw = [dict(note_event(60+i%5,i*.1,i*.1+.08,.9),id=str(i))
+               for i in range(20) if i!=9]
+        self.assertEqual(clarify_runs(np.zeros(44100),raw),raw)
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event

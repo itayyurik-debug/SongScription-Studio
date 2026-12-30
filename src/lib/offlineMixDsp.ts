@@ -349,8 +349,18 @@ function follow(energy: Float32Array, low: number, high: number, duration: numbe
 
 export function arrangeMix(audio: Float32Array) {
   const duration = audio.length / mixSampleRate;
+  // Combine competing low octaves before following the accompaniment.
+  const low=salience(audio,28,50,true);
+  const bass=new Float32Array(low.length/23*15);
+  for(let i=0;i<low.length/23;i++){
+    for(let j=0;j<15;j++){
+      const high=low[i*23+8+j];
+      const sub=j>=4 && j<12?low[i*23+j-4]:0;
+      bass[i*15+j]=Math.max(high,sub)+.65*Math.min(high,sub);
+    }
+  }
   return [
     ...follow(salience(audio, 53, 88, false), 53, 88, duration, false),
-    ...follow(salience(audio, 28, 50, true), 28, 50, duration, true),
+    ...follow(bass, 36, 50, duration, true),
   ].sort((a, b) => a.startTime - b.startTime);
 }

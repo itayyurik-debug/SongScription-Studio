@@ -6,6 +6,16 @@ from mix_voices import arrange_mix, SR
 
 
 class MixTests(unittest.TestCase):
+    def test_bass_octave_balance_does_not_split_a_held_note(self):
+        from mix_voices import bass_line
+        keys=np.arange(28,51)
+        energy=np.zeros((50,len(keys)))
+        energy[:25,0]=1
+        energy[25:,12]=1
+        line=bass_line(keys,energy,1.)
+        self.assertEqual([n['pitch'] for n in line],[40])
+        self.assertAlmostEqual(line[0]['duration'],1.)
+
     def test_silence(self):
         self.assertEqual(arrange_mix(np.zeros(SR, dtype="f")), [])
 

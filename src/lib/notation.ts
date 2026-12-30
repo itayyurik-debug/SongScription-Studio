@@ -138,35 +138,46 @@ export function trebleStaff(note:Note){
 export function staffSelector(notes:Note[]){
   const upper=new Set<Note>();
   const sorted=[...notes].sort((a,b)=>a.startTime-b.startTime);
-  let left=48,right=69,last=-Infinity;
+  type Path={left:number;right:number;cost:number;group:Note[];split:number;prev?:Path};
+  let paths:Path[]=[{left:48,right:69,cost:0,group:[],split:0}];
+  let last=-Infinity;
+  // Keep several hand positions until the next attacks disambiguate a
+  // descending melody from a rising accompaniment near middle C.
   for(let i=0;i<sorted.length;){
     let j=i+1;
     const time=sorted[i].startTime;
-    while(j<sorted.length && sorted[j].startTime-time<.045)j++;
-    if(time-last>1.2){left=48;right=69;}
+    while(j<sorted.length && sorted[j].startTime-time<.04)j++;
     const group=sorted.slice(i,j).sort((a,b)=>a.pitch-b.pitch);
-    let split=0,best=Infinity;
+    const options=new Map<string,Path>();
+    const reset=time-last>1.2;
     for(let k=0;k<=group.length;k++){
-      let cost=0;
+      let penalty=0;
       for(let m=0;m<group.length;m++){
         const n=group[m],p=n.pitch,high=m>=k;
-        if(n.part==='melody' || n.part==='accompaniment' || p<54 || p>64){
-          if(high!==trebleStaff(n))cost+=100;
+        if(n.part || p<52 || p>66){
+          if(high!==trebleStaff(n))penalty+=100;
         }
-        cost+=Math.min(16,Math.abs(p-(high?right:left)))*.32;
-        cost+=Math.max(0,high?59-p:p-60)*.85;
-        const span=p-group[high?k:0].pitch;
-        cost+=Math.max(0,span-12)*2;
+        penalty+=Math.max(0,high?59-p:p-60)*.48;
+        penalty+=Math.max(0,p-group[high?k:0].pitch-12)*2;
       }
-      if(k && k<group.length)cost+=Math.max(-2,4-(group[k].pitch-group[k-1].pitch)*.65);
-      if(cost<best){best=cost;split=k;}
+      if(k && k<group.length)penalty+=Math.max(-2,4-(group[k].pitch-group[k-1].pitch)*.65);
+      for(const prev of paths){
+        const l=reset?48:prev.left,r=reset?69:prev.right;
+        const left=k?group[k-1].pitch:l,right=k<group.length?group[k].pitch:r;
+        const travel=Math.min(18,Math.abs(left-l))+Math.min(18,Math.abs(right-r));
+        const cost=prev.cost+penalty+.43*travel+Math.max(0,left-right+1);
+        const key=left+','+right;
+        if(cost<(options.get(key)?.cost??Infinity))options.set(key,{left,right,cost,group,split:k,prev});
+      }
     }
+    paths=[...options.values()].sort((a,b)=>a.cost-b.cost).slice(0,10);
+    last=time;i=j;
+  }
+  for(let path:Path|undefined=paths[0];path;path=path.prev){
+    const {group,split}=path;
     group.forEach((n,m)=>{
       if(n.part?trebleStaff(n):m>=split)upper.add(n);
     });
-    if(split)left=group[split-1].pitch;
-    if(split<group.length)right=group[split].pitch;
-    last=time;i=j;
   }
   return (n:Note)=>upper.has(n);
 }
@@ -233,6 +244,21 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
     return true;
   });
   cleanReleases(simplified, total, unit);
+  if(!lead && !arranged){
+    // A detached piano pulse need not be written as a rest after every key.
+    // Only regular attacks qualify. Leave long gaps and pedal ties alone.
+    const starts=[...new Set(simplified.map(e=>e.start))];
+    for(const event of simplified){
+      const i=starts.indexOf(event.start),next=starts[i+1];
+      const span=next-event.start;
+      if((span!==4 && span!==8) || event.end>=next || event.start%span!==0)continue;
+      if(event.start-starts[i-1]!==span && starts[i+2]-next!==span)continue;
+      const length=event.release-event.attack;
+      if(length<span*.35 || next-event.release>span*.6)continue;
+      event.end=next;
+      if(length<span*.62)event.staccato=true;
+    }
+  }
   if(lead || arranged){
     const attacks=[...new Set(simplified.map(e=>e.start))];
     for(const [i,start] of attacks.entries()){
