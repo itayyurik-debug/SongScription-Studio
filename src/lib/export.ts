@@ -2,7 +2,7 @@ import type {SongAnalysis} from '../types';
 import {barRange,chart,foldedMeasures,leadLayout,leadNotes,timing} from './chart';
 import {engrave} from './engrave';
 import {chordChartRows} from './chordChart';
-import {notation,fifths,matchScoreTies} from './notation';
+import {notation,fifths,matchScoreTies,trebleStaff} from './notation';
 import {getInstrument,midiToNoteName} from './musicTheory';
 import {jsPDF} from 'jspdf';
 import {androidStudio} from './androidStudio';
@@ -30,35 +30,45 @@ export function exportChordPro(song:SongAnalysis,filename='chart.cho'){
   downloadBlob(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}),filename);
 }
 
-export function exportMusicXML(song:SongAnalysis, filename='score.musicxml',shift=0){
+export function exportMusicXML(song:SongAnalysis, filename='score.musicxml',shift=0,clef='treble'){
   const bars=song.sections.flatMap(s=>s.measures);
-  const parts=bars.map(bar=>notation(bar,song.notes));
-  parts.forEach((part,i)=>matchScoreTies(part,
+  const grand=clef==='grand';
+  const staves=(grand?[song.notes.filter(trebleStaff),song.notes.filter(n=>!trebleStaff(n))]:[song.notes])
+    .map(notes=>bars.map(bar=>notation(bar,notes,song.mode==='arrangement')));
+  staves.forEach(parts=>parts.forEach((part,i)=>matchScoreTies(part,
     i>0 && Math.abs(bars[i-1].endTime-bars[i].startTime)<.001?parts[i-1]:undefined,
-    i+1<bars.length && Math.abs(bars[i].endTime-bars[i+1].startTime)<.001?parts[i+1]:undefined));
+    i+1<bars.length && Math.abs(bars[i].endTime-bars[i+1].startTime)<.001?parts[i+1]:undefined)));
   const measures=bars.map((m,i)=>{
     const ts=m.timeSignature;
-    const xml=parts[i].map(({ticks,tones,triplet,writtenTicks,dotted,measureRest})=>{
+    const xml=staves.map((parts,k)=>{
+      const staff=grand?'<staff>'+(k+1)+'</staff>':'';
+      const voice=grand?'<voice>'+(k+1)+'</voice>':'';
+      const backup=k?'<backup><duration>'+Math.round(parts[i].reduce((sum,e)=>sum+e.ticks,0)*3)+'</duration></backup>':'';
+      return backup+parts[i].map(({ticks,tones,triplet,writtenTicks,dotted,measureRest,staccato})=>{
       const type=({32:'whole',16:'half',8:'quarter',4:'eighth',2:'16th',1:'32nd'} as Record<number,string>)[writtenTicks];
       const rhythm='<duration>'+Math.round(ticks*3)+'</duration>';
       const time=triplet<0?'':'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>';
-      const written='<type>'+type+'</type>'+(dotted?'<dot/>':'')+time;
-      if(measureRest)return '<note><rest measure="yes"/>'+rhythm+'</note>';
+      const written=voice+'<type>'+type+'</type>'+(dotted?'<dot/>':'')+time+staff;
+      if(measureRest)return '<note><rest measure="yes"/>'+rhythm+voice+staff+'</note>';
       if(!tones.length)return '<note><rest/>'+rhythm+written+'</note>';
       return tones.map(({pitch,before,after},j)=>{
         const name=midiToNoteName(pitch+shift);
         const ties=(tag:string)=>(before?'<'+tag+' type="stop"/>':'')+(after?'<'+tag+' type="start"/>':'');
-        const mark=j===0 && (triplet===0||triplet===2)?'<tuplet type="'+(triplet===0?'start':'stop')+'"/>':'';
+        const mark=(j===0 && (triplet===0||triplet===2)?'<tuplet type="'+(triplet===0?'start':'stop')+'"/>':'')+
+          (j===0 && staccato?'<articulations><staccato/></articulations>':'');
         return '<note>'+(j?'<chord/>':'')+'<pitch><step>'+name[0]+'</step><alter>'+(name.includes('#')?1:0)+
           '</alter><octave>'+name.match(/-?\d+$/)?.[0]+'</octave></pitch>'+rhythm+ties('tie')+written+
           (before||after||mark?'<notations>'+ties('tied')+mark+'</notations>':'')+'</note>';
       }).join('');
+      }).join('');
     }).join('');
     const beats=m.grouping.length>1?m.grouping.join('+'):ts.numerator;
+    const clefs=grand?'<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>':
+      clef==='bass'?'<clef><sign>F</sign><line>4</line></clef>':'<clef><sign>G</sign><line>2</line></clef>';
     return '<measure number="'+(i+1)+'"'+(m.partial?' implicit="yes"':'')+'>'+
       '<attributes><divisions>24</divisions><key><fifths>'+fifths(m,shift)+'</fifths><mode>'+m.scale+'</mode></key>'+
       '<time><beats>'+beats+'</beats><beat-type>'+ts.denominator+'</beat-type></time>'+
-      (i?'':'<clef><sign>G</sign><line>2</line></clef>'+
+      (i?'':clefs+
         (shift?'<transpose><chromatic>'+(-shift%12)+'</chromatic><octave-change>'+Math.trunc(-shift/12)+'</octave-change></transpose>':''))+'</attributes>'+
       '<sound tempo="'+m.bpm+'"/>'+xml+'</measure>';
   }).join('');
@@ -156,7 +166,7 @@ export async function exportLeadPDF(song:SongAnalysis,instrumentId:string,writte
   const orderText=order.map(({label,visits})=>label+(visits.length>1?' x'+visits.length:'')).join('  /  ');
   pdf.setFont('times','normal').setFontSize(10);
   let y=margin+16;
-  for(const line of pdf.splitTextToSize(orderText,contentWidth)){
+  for(const line of expanded?[]:pdf.splitTextToSize(orderText,contentWidth)){
     if(y>bottom){pdf.addPage();y=margin;}
     pdf.text(line,margin,y);
     y+=4;

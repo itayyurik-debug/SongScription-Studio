@@ -127,6 +127,12 @@ function cleanReleases(events: PerformanceEvent[], total: number, unit: number) 
   }
 }
 
+export function trebleStaff(note:Note){
+  if(note.part==='melody')return note.pitch>=55;
+  if(note.part==='accompaniment')return note.pitch>62;
+  return note.pitch>=60;
+}
+
 // Quantize the score only. Playback, piano roll, and MIDI retain the performance times.
 export function notation(bar: Measure, notes: Note[], lead = false): WrittenEvent[] {
   const {numerator, denominator} = bar.timeSignature;
@@ -152,6 +158,24 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
       end: Math.min(total, Math.max(start + unit, snap(release))),
     });
   }
+  const arranged=events.some(e=>e.note.part==='accompaniment');
+  const single=lead && !arranged;
+  if(lead || arranged){
+    // Rescue consecutive attacks that both rounded to the same eighth.
+    events.sort((a,b)=>a.attack-b.attack);
+    for(let i=1;i<events.length;i++){
+      const a=events[i-1],b=events[i];
+      if(a.start!==b.start || b.attack-a.attack<unit*.65 || a.release>b.attack+.5)continue;
+      if(b.attack>a.start && a.start+unit<Math.min(total,events[i+1]?.start??total)){
+        b.start+=unit;
+        b.end=Math.min(total,Math.max(b.end,b.start+unit));
+        a.end=b.start;
+      }else if(a.start>=unit && a.start-unit>(events[i-2]?.start??-1)){
+        a.start-=unit;
+        a.end=b.start;
+      }
+    }
+  }
   events.sort((a, b) => a.start - b.start || b.note.confidence - a.note.confidence || b.end - a.end);
   if (!events.length && !bar.partial) {
     return [{at: 0, ticks: total, writtenTicks: 32, dotted: false, tones: [], triplet: -1, measureRest: true}];
@@ -160,7 +184,7 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
   const tripletSources = [...events];
   const latest = new Map<number, PerformanceEvent>();
   const simplified = events.filter(event => {
-    const key = lead ? 0 : event.note.pitch;
+    const key = single ? 0 : event.note.pitch;
     const previous = latest.get(key);
     if (previous && previous.start === event.start) {
       if (previous.note.pitch === event.note.pitch) previous.end = Math.max(previous.end, event.end);
@@ -171,7 +195,23 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
     return true;
   });
   cleanReleases(simplified, total, unit);
-  if (lead) {
+  if(lead || arranged){
+    const attacks=[...new Set(simplified.map(e=>e.start))];
+    for(const [i,start] of attacks.entries()){
+      const group=simplified.filter(e=>e.start===start);
+      const target=attacks[i+1]??total;
+      const span=target-start;
+      const last=Math.max(...group.map(e=>e.end));
+      // Short silent tails between attacks are articulation. Keep real rests.
+      if(last>=target || target-last>unit || span<4 || span>8)continue;
+      for(const e of group){
+        if(e.end!==last || e.release-e.attack<span*.4 || target-e.release>unit*1.35)continue;
+        e.end=target;
+        if(e.release-e.attack<span*.62)e.staccato=true;
+      }
+    }
+  }
+  if (single) {
     markDetachedPulse(simplified, total);
     for (const [index, event] of simplified.entries()) {
       const next = simplified[index + 1];
@@ -197,7 +237,7 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
   }
   latest.clear();
   for (const event of simplified) {
-    const key = lead ? 0 : event.note.pitch;
+    const key = single ? 0 : event.note.pitch;
     const previous = latest.get(key);
     if (previous && previous.end > event.start) previous.end = event.start;
     latest.set(key, event);
@@ -235,7 +275,7 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
           for (const event of held) tones.set(event.note.pitch, {
             pitch: event.note.pitch, before: true, after: event.end > at + 8 / 3 + .0001,
           });
-          for (const event of lead ? attacks.slice(0, 1) : attacks) tones.set(event.note.pitch, {
+          for (const event of single ? attacks.slice(0, 1) : attacks) tones.set(event.note.pitch, {
             pitch: event.note.pitch, before: false, after: false,
           });
           result.push({at, ticks: 8 / 3, writtenTicks: 4, dotted: false, triplet: j,
@@ -255,7 +295,7 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
         before: event.start < at || (at === 0 && snap(event.attack) < 0),
         after: event.end > at + ticks || (at + ticks === total && event.release > total && snap(event.release) > total),
       })).sort((a, b) => a.pitch - b.pitch);
-      const staccato=lead && sounding.some(event=>event.staccato && event.start===at && event.end===at+ticks);
+      const staccato=sounding.some(event=>event.staccato && event.start===at && event.end===at+ticks);
       result.push({at, ticks, writtenTicks: dotted ? ticks * 2 / 3 : ticks, dotted, tones, triplet: -1, staccato});
       at += ticks;
     }

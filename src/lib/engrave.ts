@@ -1,7 +1,7 @@
 import * as VF from 'vexflow';
 import type { Measure, Note } from '../types';
 import {getVexFlowClef, type InstrumentVoice} from './musicTheory';
-import {matchScoreTies,notation} from './notation';
+import {matchScoreTies,notation,trebleStaff} from './notation';
 
 const sharp = 'C C# D D# E F F# G G# A A# B'.split(' ');
 const flat = 'C Db D Eb E F Gb G Ab A Bb B'.split(' ');
@@ -33,14 +33,6 @@ export function interpolate(points:Anchor[], value:number, axis:'time'|'x'){
 function signature(bar:Measure, shift:number){
   const relative=bar.scale==='minor'?3:0;
   return majorKeys[(Math.max(0,sharp.indexOf(bar.key||'C'))+shift+relative+120)%12];
-}
-
-function trebleStaff(note:Note){
-  // Keep the lead above the accompaniment when possible, with a range
-  // around middle C where either staff can carry the note legibly.
-  if(note.part==='melody')return note.pitch>=55;
-  if(note.part==='accompaniment')return note.pitch>64;
-  return note.pitch>=60;
 }
 
 function transposeSymbol(symbol:string,shift:number,spelling:string[]){
@@ -77,7 +69,7 @@ function leadHarmonies(bar:Measure, chords:Measure['chords']){
 }
 
 function prepare(bar:Measure, notes:Note[], clefs:string[], shift:number, lead=false){
-  const parts=clefs.map(clef=>notation(bar,notes.filter(n=>clefs.length===1 || trebleStaff(n)===(clef==='treble')),lead && !notes.some(n=>n.part==='accompaniment' && n.pitch>55)));
+  const parts=clefs.map(clef=>notation(bar,notes.filter(n=>clefs.length===1 || trebleStaff(n)===(clef==='treble')),lead));
   const count=Math.max(...parts.map(part=>part.length));
   const key=signature(bar,shift);
   const spelling=key.includes('b')||key==='F'?flat:sharp;
@@ -166,6 +158,24 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
       prior && contiguous(prior.bar,item.bar)?prior.parts[k]:undefined,
       next && contiguous(item.bar,next.bar)?next.parts[k]:undefined));
   });
+  // Keep a whole tied phrase at one written octave. Only move passages
+  // where the upper bass notes also stay comfortably on the lower staff.
+  const ottava=new Set<Measure>();
+  if(grand){
+    for(let i=0;i<items.length;){
+      let end=i;
+      const continues=(index:number)=>items[index].parts[1].slice(-1)[0]?.tones.some(t=>t.after);
+      while(end+1<items.length && continues(end))end++;
+      const phrase=items.slice(i,end+1);
+      const pitches=phrase.flatMap(b=>b.parts[1].flatMap(e=>e.tones.map(t=>t.pitch)));
+      if(Math.min(...pitches)<=33 && Math.max(...pitches)<=49 &&
+         !phrase[0].parts[1][0]?.tones.some(t=>t.before) &&
+         !continues(end)){
+        phrase.forEach(b=>ottava.add(b.bar));
+      }
+      i=end+1;
+    }
+  }
   const scale=options.screenScale??1;
   const idealWidth=options.printWidth??Math.max(420,Math.floor((options.screenWidth??target.clientWidth-34)/scale));
   const systems:System[]=[];
@@ -269,7 +279,7 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
         const clef=clefs[k];
         const ticks=part.map(event=>{
           const keys=event.tones.map(tone=>{
-            const pitch=tone.pitch+shift;
+            const pitch=tone.pitch+shift+(k===1 && ottava.has(bar)?12:0);
             return spelling[(pitch+120)%12].toLowerCase()+'/'+(Math.floor(pitch/12)-1);
           });
           const note=new VF.StaveNote({clef,keys:keys.length?keys:[clef==='bass'?'d/3':'b/4'],
@@ -321,6 +331,17 @@ export function engrave(target:HTMLDivElement,bars:Measure[],notes:Note[],inst:I
         });
       });
       const total=parts[0].reduce((n,event)=>n+event.ticks,0);
+      if(ottava.has(bar) && (start || !ottava.has(row[column-1].bar))){
+        let right=x+barWidth;
+        for(let j=column+1;j<row.length && ottava.has(row[j].bar);j++){
+          right+=row[j].width+columnAllowance(row[j],row[j-1])+(width-leftMargin-rightMargin-used)/row.length;
+        }
+        const y=staffY+staffGap+103;
+        ctx.setFont('Georgia',11,'italic');
+        ctx.fillText('8vb',left,y+3);
+        for(let pos=left+21;pos<right-6;pos+=6)ctx.fillRect(pos,y,3,1);
+        ctx.fillRect(right-4,y-5,1,6);
+      }
       const local:Anchor[]=[];
       for(const [at,noteX] of [...offsets.entries()].sort((a,b)=>a[0]-b[0])){
         if(local.length && noteX<=local[local.length-1].x)continue;

@@ -83,7 +83,9 @@ function Sheet({analysis,instrumentId,transposedView,now=0,running=false,onSeek,
     order.textContent=layout?.order.map(({label,visits})=>
       label+(visits.length>1?' ×'+visits.length:'')).join('  ·  ')??'';
     const staves=document.createElement('div');
-    sheet.append(title,order,staves);
+    sheet.append(title);
+    if(!expanded)sheet.append(order);
+    sheet.append(staves);
     document.body.append(sheet);
     try{
       engrave(staves,bars,notes,inst,transposedView,{lead,marks:layout?.marks,printWidth:860});

@@ -30,12 +30,67 @@ function phrase(line:Note[], limit:number) {
   });
 }
 
+type Power = ReturnType<typeof probe>;
+
+// A missing attack needs a narrow spectral peak that rises within the gap and
+// persists across successive frames. Harmony alone is not evidence for a note.
+function recoverLead(line:Note[],bass:Note[],power:Power) {
+  const recovered:Note[]=[];
+  const hop=.04;
+  let bassIndex=0;
+  for(let i=1;i<line.length;i++){
+    const previous=line[i-1], next=line[i];
+    const gap=next.startTime-previous.endTime;
+    if(gap<.14||gap>1.2)continue;
+    while(bassIndex<bass.length&&bass[bassIndex].endTime<=previous.endTime)bassIndex++;
+    const nearbyBass=bass[bassIndex];
+    const floor=Math.max(.00015,.11*Math.max(
+      power(previous.startTime+previous.duration*.65,previous.frequency),
+      power(next.startTime+next.duration*.35,next.frequency)));
+    const minPitch=Math.max(55,Math.min(previous.pitch,next.pitch)-4);
+    const maxPitch=Math.min(96,Math.max(previous.pitch,next.pitch)+4);
+    let best:Note|undefined;
+    let bestStrength=0;
+    for(let pitch=minPitch;pitch<=maxPitch;pitch++){
+      if(pitch===previous.pitch||pitch===next.pitch)continue;
+      const frequency=midiToFreq(pitch);
+      const before=power(previous.endTime-.035,frequency);
+      const threshold=Math.max(floor,before*2.4);
+      const ratio=nearbyBass?frequency/nearbyBass.frequency:0;
+      const nearBassHarmonic=ratio>1.8 && Math.abs(ratio-Math.round(ratio))<.14;
+      let first=-1,frames=0,strength=0;
+      for(let time=previous.endTime+.035;time<=next.startTime-.035;time+=hop){
+        const fundamental=power(time,frequency);
+        const shoulders=fundamental>=threshold?Math.max(power(time,frequency*.945),power(time,frequency*1.058)):0;
+        const bassHarmonic=nearbyBass && nearBassHarmonic && nearbyBass.startTime<=time && nearbyBass.endTime>=time &&
+          power(time,nearbyBass.frequency)>fundamental*.65;
+        if(fundamental<threshold||fundamental<1.55*shoulders||
+          bassHarmonic||fundamental<.9*power(time,frequency*.5)){
+          first=-1; frames=0; strength=0;
+          continue;
+        }
+        if(first<0)first=time;
+        frames++;
+        strength+=fundamental-shoulders;
+        if(frames<3||strength<=bestStrength)continue;
+        const startTime=Math.max(previous.endTime,first-hop/2);
+        const endTime=Math.min(next.startTime,time+hop/2);
+        bestStrength=strength;
+        best={id:`recovered-${previous.id}-${next.id}`,pitch,frequency,name:midiToNoteName(pitch),
+          startTime,endTime,duration:endTime-startTime,part:'melody',
+          velocity:Math.min(previous.velocity,next.velocity),confidence:.6};
+      }
+    }
+    if(best)recovered.push(best);
+  }
+  return [...line,...recovered].sort((a,b)=>a.startTime-b.startTime);
+}
+
 export function refineArrangement(song:SongAnalysis,audio:AudioBuffer):SongAnalysis {
   if(song.mode!=='arrangement'||song.fullBand||!song.leadNotes?.length)return song;
   const bass=song.notes.filter(n=>n.part==='accompaniment');
-  if(!bass.length)return song;
   const power=probe(audio);
-  const lead=phrase(song.leadNotes,.085), low=phrase(bass,.11);
+  const lead=recoverLead(phrase(song.leadNotes,.085),bass,power), low=phrase(bass,.11);
   const voices=[...lead,...low];
   let ci=0,li=0,last=-1;
   for(const n of low){
@@ -49,19 +104,33 @@ export function refineArrangement(song:SongAnalysis,audio:AudioBuffer):SongAnaly
     if(!top||top.startTime>t+.12)continue;
     const endTime=Math.min(n.endTime,chord.endTime,t+.62);
     if(endTime-t<.16)continue;
-    let pitch=0,best=0;
+    const candidates:{pitch:number;score:number;clearAttack:boolean}[]=[];
     for(const k of chordKeys(chord)){
       const p=n.pitch+4+(k-n.pitch-4+24)%12;
       if(p<n.pitch+4||p>n.pitch+12||p>=top.pitch-2||p%12===n.pitch%12)continue;
       const hz=midiToFreq(p);
       const a=power(t+.055,hz), b=power(t+.125,hz);
+      const sustained=Math.sqrt(a*b);
       const noise=(power(t+.08,hz*.90)+power(t+.08,hz*1.11))*.5;
-      const score=Math.sqrt(a*b)-noise;
-      if(score>best){best=score;pitch=p}
+      const score=sustained-noise;
+      if(score<=0)continue;
+      const shoulders=Math.max(power(t+.08,hz*.925),power(t+.08,hz*1.08));
+      const clearAttack=sustained>=1.35*shoulders && sustained>=1.6*power(t-.055,hz) &&
+        Math.min(a,b)>=.45*Math.max(a,b);
+      candidates.push({pitch:p,score,clearAttack});
     }
-    if(!pitch || best<Math.max(.00008,.045*power(t+.08,midiToFreq(n.pitch))))continue;
-    voices.push({...n,id:'inner-'+n.id,pitch,frequency:midiToFreq(pitch),name:midiToNoteName(pitch),
-      endTime,duration:endTime-t,velocity:n.velocity*.84});
+    candidates.sort((a,b)=>b.score-a.score);
+    const [primary,...otherTones]=candidates;
+    const minimum=Math.max(.00008,.045*power(t+.08,midiToFreq(n.pitch)));
+    if(!primary||primary.score<minimum)continue;
+    const secondary=otherTones.find(candidate=>candidate.clearAttack &&
+      candidate.score>=Math.max(minimum*1.6,primary.score*.7) &&
+      Math.abs(candidate.pitch-primary.pitch)>=3);
+    for(const {pitch} of secondary?[primary,secondary]:[primary]){
+      voices.push({...n,id:pitch===primary.pitch?`inner-${n.id}`:`inner-${n.id}-${pitch}`,
+        pitch,frequency:midiToFreq(pitch),name:midiToNoteName(pitch),
+        endTime,duration:endTime-t,velocity:n.velocity*(pitch===primary.pitch?.84:.68)});
+    }
     last=t;
   }
   // Require several bars of sustained, harmonically rich lead before labelling a solo.

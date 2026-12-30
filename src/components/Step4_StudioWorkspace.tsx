@@ -45,7 +45,7 @@ export default function Studio({analysis:song,audioBuffer,instrumentId,onInstrum
       <div className="exports">
         {(adapted || isAndroidStudio)?<button onClick={downloadScore}>MIDI</button>:
           <a href={'/api/midi/'+song.id} download={name+'.mid'}>MIDI</a>}
-        <button onClick={()=>exportMusicXML(score,name+'.musicxml',written?-Number(getInstrument(instrumentId)?.transposition||0):0)}>MusicXML</button>
+        <button onClick={()=>exportMusicXML(score,name+'.musicxml',written?-Number(getInstrument(instrumentId)?.transposition||0):0,getInstrument(instrumentId)?.clef)}>MusicXML</button>
         {tab==='leadSheet'?<button disabled={pdfStatus==='Preparing PDF…'} onClick={async()=>{
           setPdfStatus('Preparing PDF…');
           try{
