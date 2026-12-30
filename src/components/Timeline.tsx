@@ -1,15 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Plus, RotateCcw, Timer, X } from 'lucide-react';
+import { normalizeMeter } from '../lib/meter';
 import { getPresetByValue } from '../lib/rhythm';
 import './Timeline.css';
 
 export type Change = {at:number; bpm:number; meter:string; key:string; grouping:number[]};
 export const detect = (at = 0): Change => ({at, bpm: 0, meter: 'auto', key: 'auto', grouping: []});
 
-const popularMeters = ['4/4', '3/4', '2/4', '6/8', '5/8', '7/8', '13/8'];
-const unitNames = ['Whole notes', 'Half notes', 'Quarter notes', 'Eighth notes', 'Sixteenth notes', 'Thirty-second notes'];
 const roots = 'C C# D D# E F F# G G# A A# B'.split(' ');
-const counts = Array.from({length: 32}, (_, index) => index + 1);
 
 function groupingOptions(meter: string, count: number) {
   return (getPresetByValue(meter)?.groupings ?? []).map(grouping => {
@@ -26,8 +24,10 @@ function TimingRow({row, duration, first, focused, onChange, onRemove}: {
   const [groupingText, setGroupingText] = useState(row.grouping.join('+'));
   const heading = useRef<HTMLHeadingElement>(null);
   const id = useId();
-  const [count, unit] = row.meter === 'auto' ? [4, 0] : row.meter.split('/').map(Number);
-  const presets = groupingOptions(row.meter, count);
+  const meter = normalizeMeter(row.meter);
+  const manualMeter = meter && meter !== 'auto' ? meter : undefined;
+  const count = Number(manualMeter?.split('/')[0]);
+  const presets = manualMeter ? groupingOptions(manualMeter, count) : [];
   const groupingInvalid = row.grouping.length > 0 && (
     !row.grouping.every(value => Number.isInteger(value) && value > 0)
     || row.grouping.reduce((sum, value) => sum + value, 0) !== count
@@ -37,10 +37,13 @@ function TimingRow({row, duration, first, focused, onChange, onRemove}: {
     if (focused) heading.current?.focus();
   }, [focused]);
 
-  function setMeter(meter: string) {
-    if (meter === row.meter) return;
+  function setMeter(text: string) {
+    if (normalizeMeter(text) === meter && meter !== undefined) {
+      onChange({meter: text});
+      return;
+    }
     setGroupingText('');
-    onChange({meter, grouping: []});
+    onChange({meter: text, grouping: []});
   }
 
   function setGrouping(grouping: number[]) {
@@ -57,30 +60,17 @@ function TimingRow({row, duration, first, focused, onChange, onRemove}: {
       <input type="number" step=".01" min=".01" max={duration} value={row.at}
         onChange={event => onChange({at: Number(event.target.value)})}/>
     </label>}
-    <div className="timing-meter">
-      <span className="timing-field-label" id={`${id}-meter`}>Time signature</span>
-      <div className="timing-chips" role="group" aria-labelledby={`${id}-meter`}>
-        <button type="button" aria-pressed={!unit} onClick={() => setMeter('auto')}>Detect</button>
-        {popularMeters.map(meter => <button key={meter} type="button" aria-pressed={row.meter === meter}
-          onClick={() => setMeter(meter)}>{meter}</button>)}
-      </div>
-    </div>
     <div className="timing-grid">
-      <label>Beat unit
-        <select value={unit} onChange={event => {
-          const chosenUnit = Number(event.target.value);
-          setMeter(chosenUnit ? `${count}/${chosenUnit}` : 'auto');
-        }}>
-          <option value={0}>Detect</option>
-          {unitNames.map((name, index) => <option key={name} value={2 ** index}>{name}</option>)}
-        </select>
-      </label>
-      <label>Beats per bar
-        <select disabled={!unit} value={unit ? count : ''} onChange={event => setMeter(`${event.target.value}/${unit}`)}>
-          {!unit && <option value="">Detect</option>}
-          {counts.map(beats => <option key={beats} value={beats}>{beats}</option>)}
-        </select>
-      </label>
+      <div>
+        <label htmlFor={`${id}-meter`}>Time signature</label>
+        <input id={`${id}-meter`} className="timing-meter" type="text" placeholder="DETECT"
+          value={row.meter === 'auto' ? '' : row.meter} autoComplete="off" spellCheck={false}
+          aria-invalid={!meter} aria-describedby={!meter ? `${id}-meter-error` : undefined}
+          data-valid={Boolean(manualMeter)} onChange={event => setMeter(event.target.value)}/>
+        {!meter && <p className="timing-error" id={`${id}-meter-error`}>
+          Enter a time signature such as 5/8 or 13/8. Use 1–64 beats and a beat unit of 1, 2, 4, 8, 16, or 32.
+        </p>}
+      </div>
       <label>Tempo (♩ BPM)
         <input type="number" inputMode="decimal" placeholder="Detect" step=".1" min="20" max="400"
           value={row.bpm || ''} onChange={event => onChange({bpm: Number(event.target.value)})}/>
@@ -95,7 +85,7 @@ function TimingRow({row, duration, first, focused, onChange, onRemove}: {
         </select>
       </div>
     </div>
-    {!!unit && <div className="timing-grouping">
+    {manualMeter && <div className="timing-grouping">
       <span className="timing-field-label" id={`${id}-grouping`}>Beat grouping</span>
       <div className="timing-chips" role="group" aria-labelledby={`${id}-grouping`}>
         <button type="button" aria-pressed={!row.grouping.length} onClick={() => setGrouping([])}>Detect</button>
@@ -122,7 +112,7 @@ function TimingRow({row, duration, first, focused, onChange, onRemove}: {
 export function Timeline({changes, setChanges, duration, editingAt}: {
   changes: Change[]; setChanges: (changes: Change[]) => void; duration: number; editingAt?: number;
 }) {
-  const auto = changes.length === 1 && changes[0].meter === 'auto' && !changes[0].bpm && changes[0].key === 'auto';
+  const auto = changes.length === 1 && normalizeMeter(changes[0].meter) === 'auto' && !changes[0].bpm && changes[0].key === 'auto';
   const [open, setOpen] = useState(editingAt !== undefined || !auto);
   const [focusAt, setFocusAt] = useState(editingAt);
   const panel = useId();

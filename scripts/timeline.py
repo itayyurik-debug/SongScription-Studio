@@ -12,7 +12,7 @@ GROUPS = {"5/4":[3,2], "7/4":[4,3], "5/8":[3,2], "6/8":[3,3], "7/8":[2,2,3],
 def signature(label, grouping=None):
     n, d = map(int, label.split("/"))
     groups = grouping or GROUPS.get(label, [n])
-    if not (1 <= n <= 32 and d in (1,2,4,8,16,32) and sum(groups) == n and min(groups) > 0):
+    if not (1 <= n <= 64 and d in (1,2,4,8,16,32) and sum(groups) == n and min(groups) > 0):
         raise ValueError("Invalid meter or grouping")
     return dict(numerator=n, denominator=d, grouping=groups, label=label)
 

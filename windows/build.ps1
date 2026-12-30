@@ -1,4 +1,4 @@
-param([string]$Python='python',[string]$Output="$env:USERPROFILE\Downloads",[switch]$SkipWebBuild)
+param([string]$Python='python',[string]$Output="$env:USERPROFILE\Downloads",[switch]$SkipWebBuild,[switch]$Installer)
 $ErrorActionPreference='Stop'
 $work=Join-Path $env:TEMP 'studio-win/build'
 if (Test-Path -LiteralPath "$work/web/assets") {
@@ -21,11 +21,29 @@ try {
     Copy-Item "$work/studio.ico" "$work/web/studio.ico"
     $html=(Get-Content "$work/web/index.html" -Raw -Encoding utf8).Replace('href="data:,"','href="/studio.ico"')
     [IO.File]::WriteAllText("$work/web/index.html",$html,[Text.UTF8Encoding]::new($false))
-    & $Python -m PyInstaller --noconfirm --windowed --onefile --noupx --name SongScription-Studio --paths scripts `
-      --distpath $Output --workpath "$work/temp" --specpath $work --icon "$work/studio.ico" `
+    $shell=Join-Path $env:TEMP 'studio-win/shell'
+    $electron=Join-Path $shell 'node_modules/electron'
+    if (!(Test-Path "$electron/dist/version") -or (Get-Content "$electron/dist/version" -Raw).Trim() -ne '45.8.3') {
+        npm.cmd install --prefix $shell --no-fund --no-audit electron@45.8.3
+        if ($LASTEXITCODE) {throw "Electron install failed"}
+        node "$electron/install.js"
+        if ($LASTEXITCODE) {throw "Desktop runtime unavailable"}
+    }
+    $layout='--onefile'
+    $dest=$Output
+    if ($Installer) {
+        $layout='--onedir'
+        $dest="$work/installer"
+    }
+    & $Python -m PyInstaller --noconfirm --windowed $layout --noupx --name "SongScription Studio" --paths scripts `
+      --distpath $dest --workpath "$work/temp" --specpath $work --icon "$work/studio.ico" `
+      --add-data "$electron/dist:runtime" --add-data "$PWD/windows/desktop:desktop" `
       --add-data "$work/instruments.json:." --add-data "$work/web:dist" --add-data "$PWD/dist/sounds:dist/sounds" `
       --add-data "$PWD/scripts/piano_spectra.npz:." --add-data "$PWD/scripts/reed_profiles.npy:." `
       --add-data "$PWD/scripts/notes.py:." --add-data "$PWD/scripts/transcription_models.py:." `
       --add-data "$PWD/scripts/native_piano.py:." --hidden-import mido.midifiles.midifiles windows/studio.py
     if ($LASTEXITCODE) {throw "Packaging failed"}
+    if ($Installer) {
+        & "$PSScriptRoot/setup.ps1" -Output $Output
+    }
 } finally {Pop-Location}

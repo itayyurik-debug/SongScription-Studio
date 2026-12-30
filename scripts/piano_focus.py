@@ -6,6 +6,7 @@ from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import find_peaks
 from notes import SR, note_event
+from verify_piano import recover_attacks
 
 HOP = 441
 DT = HOP/SR
@@ -113,6 +114,7 @@ def piano_events(y, raw):
         result.append(n)
     recover_lower_octaves(y, result, by_key)
     check_releases(y,result)
+    recover_attacks(energy, result, raw, len(y)/SR)
     return result
 
 

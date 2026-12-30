@@ -4,7 +4,6 @@ import json
 import mimetypes
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,7 +92,10 @@ class Studio(BaseHTTPRequestHandler):
             if analysis.is_file():
                 return self.respond(b'{"analysis":'+analysis.read_bytes()+b'}')
             if status.exists():
-                return self.respond(status.read_bytes())
+                try:
+                    return self.respond(status.read_bytes())
+                except (PermissionError, FileNotFoundError):
+                    pass
             return self.respond({'percent':1,'currentStep':'Starting local analysis'})
         file = (WEB / (route.lstrip('/') or 'index.html')).resolve()
         if not file.is_relative_to(WEB) or not file.is_file():
@@ -155,15 +157,23 @@ def launch():
                 while not (server.folder/'stop').exists():
                     server.handle_request()
                 return
-            browser = next((exe for path in ('Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe')
-                            for base in ('ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA')
-                            if (exe:=Path(os.environ.get(base,''))/path).is_file()),None)
-            if not browser:
-                raise RuntimeError('Install Microsoft Edge or Google Chrome to open Studio.')
+            runtime = ROOT/'runtime'/'electron.exe'
+            env = os.environ.copy()
+            for key in ('ELECTRON_RUN_AS_NODE','NODE_OPTIONS','NODE_PATH'):
+                env.pop(key,None)
+            env['STUDIO_ORIGIN'] = server.origin
+            env['STUDIO_ICON'] = str(WEB/'studio.ico')
+            env.pop('STUDIO_CHECK',None)
+            if len(sys.argv)==3 and sys.argv[1]=='--check-window':
+                clip = Path(sys.argv[2]).resolve(strict=True)
+                if clip.suffix.lower()!='.mp3' or clip.stat().st_size>2_000_000:
+                    raise ValueError('Choose a short MP3 for the window check.')
+                env['STUDIO_CHECK'] = str(clip)
             threading.Thread(target=server.serve_forever,daemon=True).start()
-            subprocess.run([str(browser),'--app='+server.origin,'--user-data-dir='+tmp+'/profile',
-                            '--no-first-run','--no-default-browser-check','--disable-background-mode'],check=True)
-            server.shutdown()
+            try:
+                subprocess.run([str(runtime),str(ROOT/'desktop')],env=env,cwd=tmp,check=True)
+            finally:
+                server.shutdown()
 
 
 if __name__=='__main__':

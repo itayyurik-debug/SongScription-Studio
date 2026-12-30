@@ -6,6 +6,7 @@ import { Timeline, detect, type Change } from './components/Timeline';
 import { klangioPianoModel, MODE_LABELS, resolveTranscriptionEngine, transcriptionTimeout, type Mode, type SongAnalysis, type TranscriptionEngine } from './types';
 import type { LinkReference } from './components/Step1_SourceInput';
 import { waveFile } from './lib/upload';
+import { normalizeMeter } from './lib/meter';
 import { isAndroidStudio } from './lib/androidStudio';
 
 async function audioFileFromLink(link:string):Promise<File>{
@@ -97,18 +98,24 @@ export default function App(){
     if(engine==='klangio' && (!cloudConsent || !klangioPianoModel(mode,instrument,band))){
       setError('Klangio requires Exact or Arrangement with a piano selected, Full Band off, and consent to send this recording.');return;
     }
-    const timeline=[...changes].sort((a,b)=>a.at-b.at);
-    for(const [i,c] of timeline.entries()){
+    const sortedChanges=[...changes].sort((a,b)=>a.at-b.at);
+    const timeline:Change[]=[];
+    for(const [i,c] of sortedChanges.entries()){
+      const meter=normalizeMeter(c.meter);
+      if(!meter){
+        setError('Check the time signature at '+c.at+'s. Enter a meter such as 5/8 or leave it blank to detect.');return;
+      }
       if(isAndroidStudio && c.bpm && (c.bpm<20 || c.bpm>400)){
         setError('Use a tempo between 20 and 400 BPM.');return;
       }
-      if(c.at<0 || c.at>=buffer.duration || (i>0 && c.at===timeline[i-1].at)){
+      if(c.at<0 || c.at>=buffer.duration || (i>0 && c.at===sortedChanges[i-1].at)){
         setError('Each change needs a different time inside the recording.');return;
       }
       if(c.grouping.length && (!c.grouping.every(x=>Number.isInteger(x)&&x>0) ||
-        c.grouping.reduce((a,b)=>a+b,0)!==Number(c.meter.split('/')[0]))){
+        c.grouping.reduce((a,b)=>a+b,0)!==Number(meter.split('/')[0]))){
         setError('Check grouping at '+c.at+'s. Use positive numbers that add up to the beats per bar.');return;
       }
+      timeline.push({...c,meter});
     }
     if(isAndroidStudio){
       setBusy(true); setProgress({percent:0,currentStep:'Preparing the recording'});

@@ -17,7 +17,9 @@ const ChartBar=memo(function ChartBar({bar,spans,repeated,showNumber,meter,now,s
     </span>
     <span className="chord-bar-harmony" aria-hidden="true">
       {repeated?<span className="chord-repeat">%</span>:spans.map(({symbol,start,end},i)=>
-        <span className="chord-symbol" key={i} data-sounding={(now>=start && now<end) || undefined}>{symbol}</span>)}
+        <span className="chord-symbol" key={i} data-sounding={(now>=start && now<end) || undefined}>
+          {symbol.split('/')[0]}{symbol.includes('/') && <sub>/{symbol.split('/')[1]}</sub>}
+        </span>)}
     </span>
   </button>;
 });

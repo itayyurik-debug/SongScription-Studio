@@ -9,6 +9,28 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_verified_reattack_splits_only_the_same_key(self):
+        from verify_piano import recover_attacks
+        from notes import note_event
+        events=[note_event(60,0,.7,.8),note_event(48,0,.7,.9),note_event(64,.3,.6,.8)]
+        support=np.zeros(16)
+        support[[2,7,8,10,11]]=1
+        with patch('verify_piano.proposals',return_value=[(.24,60,support,.8),(.42,60,support,.8)]):
+            recover_attacks(np.ones((50,88)),events,[],1.)
+        self.assertEqual([n['endTime'] for n in events if n['pitch']==60],[.24,.42,.78])
+        self.assertEqual(events[0]['endTime'],.7)
+
+    def test_no_verifier_notes_in_silence(self):
+        from verify_piano import proposals
+        self.assertEqual(list(proposals(np.zeros((120,88)),[],[])),[])
+
+    def test_manual_meter_limits(self):
+        from timeline import signature
+        self.assertEqual(signature('64/32')['numerator'],64)
+        self.assertEqual(sum(signature('13/8')['grouping']),13)
+        with self.assertRaises(ValueError):
+            signature('65/4')
+
     def test_analysis_preserves_opposite_polarity_audio(self):
         from transcribe_ai import analysis_mix
         left=np.sin(np.arange(1000)*.1).astype('f')

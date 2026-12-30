@@ -1,6 +1,14 @@
 # SongScription Studio for Windows
 
-Open `SongScription-Studio.exe` on 64-bit Windows with Edge or Chrome installed. The program opens a dedicated browser window and serves the app on a randomly assigned loopback port. The window uses a temporary profile. Save exports before closing it. Audio transcription runs locally with the bundled Python runtime and Studio DSP. The development server, Node and a separate Python installation are unnecessary for playback or transcription.
+## Windows installer
+
+Run `SongScription-Studio-Setup.exe` to install Studio for your Windows account. Close a running Studio window before upgrading. Setup creates a Start menu entry and offers a desktop shortcut. Remove the application from Windows Settings under Installed apps. The installer does not replace standalone EXE copies.
+
+For an installer build add `-Installer` to the build command below. The build uses a checksum-pinned NSIS archive, and embeds the local engine, web UI and desktop runtime in the installer.
+
+Open `SongScription Studio.exe` on 64-bit Windows. The executable includes an Electron desktop window, a Python runtime, Studio DSP and the sound bank. No separately installed browser or development tools are required. The engine listens only on a randomly assigned loopback port during the session. Save exports before closing the window.
+
+The standalone file can take a few seconds to unpack at startup. It does not check GitHub or replace itself automatically. A newly built executable includes the changes present at build time. Keep your previous working version until the new one has been tested.
 
 Exact opens the complete score. Choose **Instrument in ensemble** and the source instrument before analysis. Piano focus tests independent attacks and decaying partials for octave pairs. Reed detection compares the recording with instrument profiles. Overlapping harmonics and short clips can still cause missed or extra notes. The instrument selector in the results changes playback and written pitch. Return to the setup screen to analyze a different source.
 
@@ -8,7 +16,7 @@ The Windows build uses the local engine for Automatic. Optional cloud and extern
 
 ## Build
 
-From the repository root, install the web dependencies and create a separate build environment with 64-bit Python 3.13.
+From the repository root, install the web dependencies with Node.js 22.12 or later and create a separate build environment with 64-bit Python 3.13. The build downloads Electron 45.8.3 to the temporary build folder on first use.
 
 ```powershell
 npm.cmd ci
@@ -21,4 +29,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1 -Python $p
 
 The default output folder is Downloads. Use `-Output` to select a different folder. The resulting executable has no publisher signature.
 
-To verify the packaged API with a local WAV, run `python windows/smoke.py path/to/SongScription-Studio.exe path/to/clip.wav`. This starts a temporary test session and exercises Exact piano, Arrangement, Chord Progression, tenor sax and MIDI download.
+To verify the packaged API with a local WAV, run `python windows/smoke.py "path/to/SongScription Studio.exe" path/to/clip.wav`. This starts a temporary test session and exercises Exact piano, Arrangement, Chord Progression, tenor sax and MIDI download.
+
+For a hidden desktop integration check, pass `--check-window` and a short local MP3 under 2 MB to the executable. Read the new `%APPDATA%\SongScription Studio\window-check.json` after the app exits. This checks real audio decoding, full-score rendering and playback transport.

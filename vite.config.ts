@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { randomUUID } from 'node:crypto';
 import {getInstrument} from './src/lib/musicTheory';
+import {manualMeterPattern} from './src/lib/meter';
 import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import react from '@vitejs/plugin-react';
@@ -199,7 +200,7 @@ function installApi(server: Pick<import('vite').ViteDevServer, 'middlewares'>) {
         const valid = Array.isArray(changes) && changes.length <= 100 && changes[0]?.at === 0 &&
           changes.every((c,i) => c && Number.isFinite(c.at) && (i === 0 || c.at > changes[i-1].at)
             && (c.bpm === 0 || (Number.isFinite(c.bpm) && c.bpm >= 20 && c.bpm <= 400))
-            && /^(auto|([1-9]|[12]\d|3[012])\/(1|2|4|8|16|32))$/.test(c.meter)
+            && typeof c.meter === 'string' && (c.meter === 'auto' || manualMeterPattern.test(c.meter))
             && Array.isArray(c.grouping) && c.grouping.every((x:number) => Number.isInteger(x) && x > 0)
             && /^(auto|([A-G]|[ACDFG]#) (major|minor))$/.test(c.key));
         if (!Number.isSafeInteger(size) || size <= 44 || size > 128 * 1024 ** 2 ||
