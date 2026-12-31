@@ -120,6 +120,111 @@ def clean_attacks(y, raw):
     return result
 
 
+def tone_map(y,times,pitches,width=1600):
+    bins=np.rint(440*2**((pitches[:,None]-69)/12)*np.arange(1,6)*4096/SR).astype(int)
+    positions=np.rint(times*SR).astype(int)[:,None]+np.arange(-width//2,width//2)
+    spec=abs(rfft(y[positions.clip(0,len(y)-1)]*np.hanning(width),4096,axis=1))
+    return spec[:,bins]
+
+
+def refine_phrases(y,notes):
+    """Check missing subdivisions and octave images in quick pitched runs."""
+    line=[n for n in notes if 60<=n['pitch']<=92]
+    if len(line)<10: return notes
+    times=np.array([n['startTime'] for n in line])
+    keys=np.array([n['pitch'] for n in line])
+    periods=np.arange(.072,.166,.0005)
+    candidates=[]
+    for i in range(1,len(line)):
+        gap=times[i]-times[i-1]
+        if gap<.12 or gap>.42:continue
+        start,stop=times.searchsorted([times[i] - 1.55,times[i]+1.35])
+        seq=times[start:stop]
+        if len(seq)<12 or np.mean(np.diff(seq)<.046)>.24:continue
+        phase=np.exp(2j*np.pi*(seq-seq[0])[:,None]/periods).mean(axis=0)
+        best=abs(phase).argmax()
+        step=periods[best]
+        if abs(phase[best])<.47 or not .68*step<np.median(np.diff(seq))<1.47*step:continue
+        anchor=seq[0]+np.angle(phase[best])*step/(2*np.pi)
+        local=keys[start:stop]
+        if np.percentile(local,90)-np.percentile(local,10)>11:continue
+        for t in np.arange(anchor,times[i]-.52*step,step):
+            if t<times[i-1]+.52*step:continue
+            candidates.append((t,step,i,None))
+    for i,n in enumerate(line):
+        if i<2 or i+2>=len(line):continue
+        if n['pitch']-12<60 or n['confidence']>.85:continue
+        prev=keys[i-2:i+3]
+        if n['pitch']-np.median(prev)<7:continue
+        if times[i+2]-times[i-2]>.6:continue
+        candidates.append((times[i],min(.13,times[i+1]-times[i]),i,n))
+    result=[]
+    skip=set()
+    active={}
+    for note in line:
+        active.setdefault(note['pitch'],[]).append(note)
+    for t,step,i,octave in candidates:
+        if step<.065:continue
+        near=keys[max(0,i-5):i+5]
+        center=int(np.median(near))
+        pitches=np.arange(max(60,center-7),min(89,center+8))
+        frames=t+np.array([-.22,.21,.40,.59,.78])*step
+        spectrum=tone_map(y,frames,pitches)
+        level=spectrum[1:].mean(axis=0)
+        scores=(np.maximum(level-.4*spectrum[0],0)**.75).sum(axis=1)
+        k=scores.argmax()
+        p=int(pitches[k])
+        if scores[k]<1e-4 or level[k,0]<.28*level.max():continue
+        if p not in near and abs(p-center)>3:continue
+        ratio=scores[k]/(np.partition(scores,-2)[-2]+1e-6)
+        if octave:
+            if p+12!=octave['pitch'] or ratio<1.12:continue
+        elif ratio<1.20:continue
+        if p in keys[i-1:i+1] and spectrum[0,k,0]>.42*level[k,0]:continue
+        end=min(t+.83*step,times[i+int(octave is not None)])
+        if end-t<.045:continue
+        if any(n['startTime']<end and n['endTime']>t-.01 for n in active.get(p,())):
+            continue
+        if octave:skip.add(octave['id'])
+        n=note_event(p,float(t),float(end),.71)
+        n.update(id="phrase-"+str(len(result)),velocity=.64)
+        result.append(n)
+        active.setdefault(p,[]).append(n)
+    return sorted([n for n in notes if n['id'] not in skip]+result,key=lambda n:(n['startTime'],n['pitch']))
+
+
+def weak_bass_pair(y,t,p):
+    """Test whether the third harmonic stays centered across the new attack."""
+    freq=440*2**((p-69)/12)
+    centers=t+np.array([-.10,-.065,.03,.055,.08,.115,.15])
+    positions=np.rint(centers*SR).astype(int)[:,None]+np.arange(-1800,1800)
+    spec=abs(rfft(y[positions.clip(0,len(y)-1)]*np.hanning(3600),8192,axis=1))
+    bins=np.arange(1,5)*freq*8192/SR
+    v=spec[:,bins.round().astype(int)]
+    level=v[2:5].max(axis=0)
+    floor=spec.max()*1e-5+1e-8
+    strength=(level-v[:2].mean(axis=0))/(level[1]+floor)
+    third=round(bins[2])
+    peaks=spec[2:5,third-6:third+7].argmax(axis=1)+third-6
+    return (strength[0]>.10 and strength[1]>.72 and strength[2]>.15 and strength[3]>.3
+            and np.all(abs(peaks-bins[2])<1.6) and v[5:,1].mean()<level[1])
+
+
+def low_recheck(y, notes):
+    """Confirm weak fundamentals only with a stable, rising odd partial."""
+    by_pitch={}
+    for n in notes:
+        by_pitch.setdefault(n['pitch'],[]).append(n)
+    for n in notes:
+        p=n['pitch']-12
+        if not 33<=p<45 or n['confidence']<.69 or n['duration']<.085:continue
+        t=n['startTime']
+        if any(m['startTime']<n['endTime']+.025 and m['endTime']>t-.04 for m in by_pitch.get(p,[])):continue
+        if not any(.3<abs(v['startTime']-t)<1.5 for v in by_pitch[n['pitch']]):continue
+        if weak_bass_pair(y,t,p):
+            yield t,p,min(n["endTime"],t+.36)
+
+
 def piano_events(y, raw):
     # On clean piano takes the native template fit is much more reliable
     # than a second, short-window peak search, particularly below middle C.
@@ -147,12 +252,18 @@ def piano_events(y, raw):
         rising = gain[:,k]
         peaks = find_peaks(rising,distance=5,height=floor,prominence=floor*.45)[0]
         source = by_key[k]
+        confident = [n['startTime'] for n in source if n['confidence']>.7]
         cursor = 0
         for i in peaks:
             while cursor<len(source) and source[cursor]['startTime']<i*DT-.115:
                 cursor+=1
             detected = source[cursor] if cursor<len(source) and source[cursor]['startTime']<=i*DT+.105 else None
-            if not detected and not 55<=pitch<=88:
+            # Short clips can put a key just above the first-pass threshold
+            # while the full mix masks it. Require a nearby modeled occurrence
+            # and independent partials before admitting such a bass attack.
+            repeated=(not detected and 45<=pitch<55 and
+                      bisect_left(confident,i*DT+1.5)-bisect_left(confident,i*DT-1.5)>=2)
+            if not detected and not repeated and not 55<=pitch<=88:
                 continue
             level = curve[i]
             start = max(0,i-3)
@@ -174,6 +285,11 @@ def piano_events(y, raw):
                 continue
             if pitch<33 or (pitch<47 and (not detected or upper<.38*level or decay>.78)):
                 continue
+            if repeated:
+                frames=tone_map(y,i*DT+np.array([-.09,-.065,.02,.04,.06,.08]),np.array([pitch]),3500)[:,0]
+                rise=frames[2:].max(axis=0)-frames[:2].mean(axis=0)
+                if rise[0]<.6*frames[:,0].max() or rise[2]<.065*rise[0] or rise[1]<.14*rise[0]:
+                    continue
             if not detected and (decay>.83 or level<mag[i,31:70].max()*.38):
                 continue
             stop = min(len(curve),i+150)
@@ -221,6 +337,7 @@ def piano_events(y, raw):
         result = [n for n in result if n["id"] not in rejected]
     result = clarify_runs(y,result)
     result = recover_parts(y,result)
+    result = refine_phrases(y,result)
     bass_releases(y,result)
     return result
 
@@ -352,7 +469,7 @@ def recover_parts(y,notes):
     for n in notes:
         occupied.setdefault(n['pitch'],[]).append(n)
     extra = []
-    for detector in (rapid_candidates,bass_octave_candidates):
+    for detector in (rapid_candidates,bass_octave_candidates,low_recheck):
         for t,p,stop in detector(y,notes):
             if stop-t<.05 or any(a['startTime']<stop+.012 and a['endTime']>t-.025
                                  for a in occupied.get(p,())):

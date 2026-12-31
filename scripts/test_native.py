@@ -83,6 +83,38 @@ class PianoTests(unittest.TestCase):
         self.assertLessEqual(notes[0]["endTime"],.31)
         self.assertEqual(notes[1]["endTime"],.5)
 
+    def test_local_phrase_checks_silence_and_protects_confident_octaves(self):
+        from piano_focus import refine_phrases
+        from notes import SR, note_event
+        notes=[dict(note_event(60+i%5,i*.1,i*.1+.08,.9),id=str(i))
+               for i in range(20) if i!=9]
+        t=np.arange(2*SR)/SR
+        phase=2*np.pi*440*2**((64-69)/12)*t
+        audio=(np.sin(phase)+.5*np.sin(2*phase))*((t>.9)&(t<.99))
+        self.assertEqual(refine_phrases(np.zeros_like(audio),notes),notes)
+        filled=refine_phrases(audio,notes)
+        self.assertEqual(len(filled),20)
+        self.assertEqual(filled[9]['pitch'],64)
+        self.assertAlmostEqual(filled[9]['startTime'],.9,places=2)
+        notes.insert(9,dict(note_event(76,.9,.98,.52),id="octave"))
+        corrected=refine_phrases(audio,notes)
+        self.assertEqual(len(corrected),20)
+        self.assertEqual(corrected[9]['pitch'],64)
+        notes[9]['confidence']=.95
+        self.assertEqual(refine_phrases(audio,notes),notes)
+
+    def test_weak_bass_needs_odd_harmonics(self):
+        from piano_focus import weak_bass_pair
+        from notes import SR
+        t=np.arange(SR)/SR
+        phase=2*np.pi*440*2**((38-69)/12)*t
+        gate=(t>=.2)&(t<.30)
+        octave=np.sin(2*phase)+.60*np.sin(4*phase)
+        bass=octave+.13*np.sin(phase)+.24*np.sin(3*phase)
+        self.assertTrue(weak_bass_pair(gate*bass,.2,38))
+        self.assertFalse(weak_bass_pair(gate*octave,.2,38))
+        self.assertFalse(weak_bass_pair(gate*0.,.2,38))
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event
