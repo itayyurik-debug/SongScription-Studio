@@ -115,6 +115,42 @@ class PianoTests(unittest.TestCase):
         self.assertFalse(weak_bass_pair(gate*octave,.2,38))
         self.assertFalse(weak_bass_pair(gate*0.,.2,38))
 
+    def test_adjacent_keys_need_independent_support(self):
+        from piano_focus import resolve_clashes, SR
+        from notes import note_event
+        t=np.arange(SR)/SR
+        def tone(p):
+            phase=2*np.pi*440*2**((p-69)/12)*t
+            return (np.sin(phase)+.4*np.sin(2*phase))*((t>=.2)&(t<.45))
+        pair=[dict(note_event(p,.2,.45,.9),id=str(p)) for p in (72,73)]
+        single=tone(73)
+        self.assertEqual(resolve_clashes(single,pair),pair[1:])
+        self.assertEqual(resolve_clashes(single,pair[::-1]),pair[1:])
+        self.assertEqual(resolve_clashes(single+tone(72),pair),pair)
+
+    def test_sustained_tone_merges_but_new_attack_survives(self):
+        from piano_focus import resolve_clashes, SR
+        from notes import note_event
+        t=np.arange(SR)/SR
+        tone=np.sin(2*np.pi*440*t)*((t>=.2)&(t<.46))
+        notes=[dict(note_event(69,s,s+.13,.9),id=str(i)) for i,s in enumerate((.2,.33))]
+        merged=resolve_clashes(tone,notes)
+        self.assertEqual(len(merged),1)
+        self.assertAlmostEqual(merged[0]['duration'],.26)
+        self.assertEqual(resolve_clashes(tone*((t<.27)|(t>=.33)),notes),notes)
+        self.assertAlmostEqual(notes[0]['duration'],.13)
+
+    def test_dynamics_follow_the_recorded_attacks(self):
+        from piano_focus import shape_dynamics
+        from notes import note_event
+        notes=[note_event(60,t,t+.13,.99) for t in (0,.5)]
+        energy=np.zeros((50,88))
+        energy[0,39]=.05
+        energy[25,39]=.8
+        shape_dynamics(notes,energy)
+        self.assertLess(notes[0]['velocity'],notes[1]['velocity'])
+        self.assertLess(notes[1]['velocity'],1.)
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event

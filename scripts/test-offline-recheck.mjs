@@ -8,7 +8,7 @@ const bundle = buildSync({
 }).outputFiles[0].text;
 const module = {};
 new Function('module', bundle)(module);
-const {recheckParts} = module.exports;
+const {recheckParts, resolveClashes} = module.exports;
 const sr = 22050;
 function note(pitch, startTime, duration, confidence = .9) {
   return {id: String(startTime), pitch, startTime, duration, confidence,
@@ -41,5 +41,18 @@ assert.deepEqual(recheckParts(tone(38, .2, .30, [0, 1, 0, .6]), low), low);
 const bass = recheckParts(tone(38, .2, .30, [.13, 1, .24, .6]), low);
 assert.equal(bass.length, 3);
 assert.equal(bass[0].pitch, 38);
-console.log('Offline phrase and bass tests passed.');
+const pair = [note(72, .2, .25), note(73, .2, .25)];
+const single = tone(73, .2, .45, [1, .4]);
+assert.deepEqual(resolveClashes(single, pair), [pair[1]]);
+assert.deepEqual(resolveClashes(single, [...pair].reverse()), [pair[1]]);
+const second = tone(72, .2, .45, [1, .4]);
+assert.deepEqual(resolveClashes(single.map((x, i) => x + second[i]), pair), pair);
+const held = tone(69, .2, .46, [1]);
+const repeats = [note(69, .2, .13), note(69, .33, .13)];
+const merged = resolveClashes(held, repeats);
+assert.equal(merged.length, 1);
+assert.equal(merged[0].endTime, .46);
+held.fill(0, Math.round(.27 * sr), Math.round(.33 * sr));
+assert.deepEqual(resolveClashes(held, repeats), repeats);
+console.log('Offline phrase, bass and attack tests passed.');
 

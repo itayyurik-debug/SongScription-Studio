@@ -225,6 +225,84 @@ def low_recheck(y, notes):
             yield t,p,min(n["endTime"],t+.36)
 
 
+def resolve_clashes(y,notes):
+    """Disambiguate nearby keys and repeated detections in the ensemble pass."""
+    if not notes:return notes
+    result=[]
+    last={}
+    cache={}
+    weights=np.array([1.,.85,.75,.6,.5])
+    def evidence(n):
+        # Compare the same five partials for both keys. The first harmonic
+        # alone cannot separate close bass notes in a short analysis window.
+        if n['id'] not in cache:
+            width=3600 if n['pitch']<60 else 2200
+            levels=tone_map(y,n['startTime']+np.array([-.04,-.015,.03,.055,.08]),
+                            np.array([n['pitch']]),width)[:,0]
+            body=levels[2:].mean(0)
+            before=levels[:2].mean(0)
+            gain=np.maximum(body-before,0)
+            cache[n['id']]=(float(body@weights/width),float(gain@weights/width))
+        return cache[n['id']]
+    for src in notes:
+        n=dict(src)
+        t,p=n['startTime'],n['pitch']
+        if p>96:
+            result.append(n)
+            continue
+        prev=last.get(p)
+        if prev and t-prev['startTime']<.16 and t-prev['endTime']<.05:
+            power,gain=evidence(n)
+            old,_=evidence(prev)
+            if old>0 and gain<.32*power and power<1.15*old:
+                prev['endTime']=max(prev['endTime'],n['endTime'])
+                prev['duration']=prev['endTime']-prev['startTime']
+                continue
+        weaker=[]
+        tails=[]
+        for k in (p-1,p+1):
+            other=last.get(k)
+            if not other or other['endTime']<=t:continue
+            gap=t-other['startTime']
+            if gap<.045:
+                a,b=evidence(other)
+                c,d=evidence(n)
+                # Keep genuine close intervals with independent spectral support.
+                if c+d<.58*(a+b):break
+                if a+b<.58*(c+d):weaker.append(other)
+            elif gap>=.08 and other['endTime']-t>.025:
+                old,_=evidence(other)
+                power,gain=evidence(n)
+                if gain>.30*power and old>0:
+                    tail=tone_map(y,t+np.array([.025,.05]),np.array([k]),2600)[:,0]
+                    if tail.mean(0)@weights/2600<.48*old:tails.append(other)
+        else:
+            for other in weaker:
+                last.pop(other['pitch'])
+                other['discard']=True
+            for other in tails:
+                other['endTime']=t
+                other['duration']=t-other['startTime']
+            last[p]=n
+            result.append(n)
+    return [n for n in result if not n.get('discard')]
+
+
+def shape_dynamics(notes,energy):
+    """Use relative attack strength instead of clipping loud keys to one velocity."""
+    if not notes or not len(energy):return notes
+    levels=[]
+    for n in notes:
+        i=max(0,round(n['startTime']/DT))
+        levels.append(float(energy[i:i+5,n['pitch']-21].max(initial=0)))
+    high=float(np.percentile(levels,95))
+    if high>1e-6:
+        for n,value in zip(notes,levels):
+            scale=.55+.39*min(1.,value/high)**.5
+            n['velocity']=float(min(n['velocity'],scale*(.7+.3*n['velocity'])))
+    return notes
+
+
 def piano_events(y, raw):
     # On clean piano takes the native template fit is much more reliable
     # than a second, short-window peak search, particularly below middle C.
@@ -339,7 +417,7 @@ def piano_events(y, raw):
     result = recover_parts(y,result)
     result = refine_phrases(y,result)
     bass_releases(y,result)
-    return result
+    return shape_dynamics(resolve_clashes(y,result),energy)
 
 
 def bass_releases(y, notes):

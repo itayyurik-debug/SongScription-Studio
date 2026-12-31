@@ -1,4 +1,4 @@
-import {recheckParts} from './offlineRecheck';
+import {recheckParts,resolveClashes} from './offlineRecheck';
 import type {Note} from '../types';
 import {Spectrum,mixSampleRate as sr} from './offlineMixDsp';
 import {midiToFreq,midiToNoteName} from './musicTheory';
@@ -98,5 +98,18 @@ export function verifyAttacks(samples:Float32Array,notes:Note[],raw:Note[]){
     }
     prev.set(n.pitch,n);
   }
-  return recheckParts(samples,combined);
+  const resolved=resolveClashes(samples,recheckParts(samples,combined));
+  const peaks=resolved.map(n=>{
+    const start=Math.max(0,Math.round(n.startTime/.02));
+    let peak=0;
+    if(n.pitch>=21 && n.pitch<=108)
+      for(let i=start;i<Math.min(start+5,count);i++)peak=Math.max(peak,e(i,n.pitch-21));
+    return peak;
+  });
+  const high=[...peaks].sort((a,b)=>a-b)[Math.floor(.95*peaks.length)];
+  if(high>1e-6)resolved.forEach((n,i)=>{
+    const scale=.55+.39*Math.sqrt(Math.min(1,peaks[i]/high));
+    n.velocity=Math.min(n.velocity,scale*(.7+.3*n.velocity));
+  });
+  return resolved;
 }

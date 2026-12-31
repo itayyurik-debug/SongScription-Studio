@@ -191,6 +191,65 @@ function checkWeakBass(notes:Note[],samples:Float32Array,byKey:Note[][],insert:I
   }
 }
 
+// Distinguish real close intervals from adjacent detections of one key.
+// Reuse the worker's FFT buffers and look up partials only for disputed notes.
+export function resolveClashes(samples:Float32Array,notes:Note[]){
+  const bass=analyzer(samples,3600,4096),high=analyzer(samples,2200,4096);
+  const tail=analyzer(samples,2600,4096);
+  const cache=new Map<Note,{power:number,gain:number}>();
+  const weights=[1,.85,.75,.6,.5];
+  const last=new Map<number,Note>(),removed=new Set<Note>(),result:Note[]=[];
+  function evidence(n:Note){
+    const saved=cache.get(n);
+    if(saved)return saved;
+    const fft=n.pitch<60?bass:high,width=n.pitch<60?3600:2200;
+    const [a,b,c,d,e]=[-.04,-.015,.03,.055,.08].map(delta=>fft(n.startTime+delta));
+    let power=0,gain=0;
+    weights.forEach((weight,i)=>{
+      const p=n.pitch,h=i+1;
+      const body=(c.at(p,h)+d.at(p,h)+e.at(p,h))/3;
+      const before=(a.at(p,h)+b.at(p,h))/2;
+      power+=weight*body/width;
+      gain+=weight*Math.max(0,body-before)/width;
+    });
+    cache.set(n,{power,gain});
+    return {power,gain};
+  }
+  outer:for(const src of notes){
+    const n={...src},p=n.pitch,t=n.startTime;
+    if(p>96){result.push(n);continue}
+    const prev=last.get(p);
+    if(prev && t-prev.startTime<.16 && t-prev.endTime<.05){
+      const {power,gain}=evidence(n),old=evidence(prev).power;
+      if(old>0 && gain<.32*power && power<1.15*old){
+        prev.endTime=Math.max(prev.endTime,n.endTime);
+        prev.duration=prev.endTime-prev.startTime;
+        continue;
+      }
+    }
+    const weaker:Note[]=[],tails:Note[]=[];
+    for(const k of [p-1,p+1]){
+      const other=last.get(k);
+      if(!other || other.endTime<=t)continue;
+      const gap=t-other.startTime;
+      const old=evidence(other),now=evidence(n);
+      if(gap<.045){
+        if(now.power+now.gain<.58*(old.power+old.gain))continue outer;
+        if(old.power+old.gain<.58*(now.power+now.gain))weaker.push(other);
+      }else if(gap>=.08 && other.endTime-t>.025 && now.gain>.30*now.power && old.power>0){
+        const a=tail(t+.025),b=tail(t+.05);
+        const level=weights.reduce((sum,w,i)=>sum+w*(a.at(k,i+1)+b.at(k,i+1))/5200,0);
+        if(level<.48*old.power)tails.push(other);
+      }
+    }
+    for(const other of weaker){last.delete(other.pitch);removed.add(other)}
+    for(const other of tails){other.endTime=t;other.duration=t-other.startTime}
+    last.set(p,n);
+    result.push(n);
+  }
+  return result.filter(n=>!removed.has(n));
+}
+
 export function recheckParts(samples:Float32Array, notes:Note[]){
   const byKey=Array.from({length:128},()=>[] as Note[]);
   for(const n of notes)byKey[n.pitch].push(n);
