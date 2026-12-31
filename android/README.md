@@ -1,5 +1,9 @@
 # SongScription Studio for Android
 
+## Version 1.5
+
+Offline Exact piano checks for missing notes above a bass part and tests lower octaves against the recording. The short bass release refinement is available on Windows only. The offline Android worker uses a different initial detector, so desktop accuracy figures do not apply.
+
 ## Version 1.3
 
 Enter a meter such as 13/8 or clear the field to restore automatic detection. Offline Exact piano runs an additional attack verifier after Basic Pitch and piano focus. It uses the bundled waveform analysis worker. The Windows native detector and clean piano routing remain Windows features. The score and MusicXML share the same staff assignment.

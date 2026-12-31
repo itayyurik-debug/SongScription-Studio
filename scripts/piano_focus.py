@@ -219,7 +219,149 @@ def piano_events(y, raw):
                 if fundamental<.20 or (fundamental<.46 and second<.32):
                     rejected.add(n["id"])
         result = [n for n in result if n["id"] not in rejected]
-    return clarify_runs(y,result)
+    result = clarify_runs(y,result)
+    result = recover_parts(y,result)
+    bass_releases(y,result)
+    return result
+
+
+def bass_releases(y, notes):
+    """Revisit short bass releases with a longer fundamental-period window."""
+    following={}
+    attacks={}
+    for n in notes:
+        attacks.setdefault(n['pitch'],[]).append(n['startTime'])
+    window=np.hanning(2048)
+    samples=np.arange(-1024,1024)
+    for n in reversed(notes):
+        key=n['pitch']
+        stop=min(following.get(key,len(y)/SR), n['endTime']+.16)
+        following[key]=n['startTime']
+        if key>=60 or n['duration']>.28 or stop-n['endTime']<.03:
+            continue
+        times=attacks[key]
+        start=n['startTime']
+        if bisect_left(times,start+1.)-bisect_left(times,start-1.)<2:
+            continue
+        hz=440*2**((key-69)/12)
+        # Demodulate two partials separately, so broadband percussion cannot
+        # keep extending a release in the absence of a sustained pitch.
+        phase=np.exp(-2j*np.pi*samples[:,None]*hz*np.array([1,2])/SR)*window[:,None]
+        centers=np.arange(round((n['startTime']+.03)*SR),int(stop*SR),220)
+        positions=centers[:,None]+samples
+        frames=y[positions.clip(0,len(y)-1)]*((positions>=0)&(positions<len(y)))
+        z=frames@phase
+        levels=abs(z)
+        onset=centers.searchsorted(round(n['endTime']*SR))
+        if onset<3 or onset>=len(z):continue
+        ref=levels[:onset].max(0)
+        if ref[0]<1e-4:continue
+        residual=np.angle(z[1:]*z[:-1].conj()*np.exp(-2j*np.pi*hz*220/SR*np.array([1,2])))
+        for i in range(onset,len(z)):
+            if levels[i,0]<.23*ref[0] or abs(residual[i-1,0])>.55:
+                break
+            if levels[i,1]<.14*ref[1] or abs(residual[i-1,1])>.85:
+                break
+            if levels[i,0]>1.4*levels[i-1,0]:break
+            n['endTime']=float(centers[i]/SR)
+            n['duration']=n['endTime']-n['startTime']
+
+
+def rapid_candidates(y,notes):
+    """Inspect empty subdivisions in a regular moving treble part above a bass."""
+    line=[n for n in notes if 60<=n['pitch']<=88]
+    if len(line)<12:return
+    periods=np.arange(.072,.156,.0005)
+    times=np.array([n['startTime'] for n in line])
+    keys=np.array([n['pitch'] for n in line])
+    bass=np.array([n['startTime'] for n in notes if n['pitch']<60])
+    if len(bass)<3:return
+    # Local phrase blocks overlap for context, each attack has one owner.
+    for origin in np.arange(0,times[-1]+.1,3.):
+        start,stop=times.searchsorted([origin-1.,origin+4.])
+        seq=times[start:stop]
+        if len(seq)<14 or np.mean(np.diff(seq)<.045)>.24:continue
+        if sum((bass>origin-1)&(bass<origin+4))<2:continue
+        phase=np.exp(2j*np.pi*(seq-seq[0])[:,None]/periods).mean(axis=0)
+        peak=np.argmax(abs(phase))
+        step=periods[peak]
+        if abs(phase[peak])<.4 or np.median(np.diff(seq))>1.6*step:continue
+        first=seq[0]+np.angle(phase[peak])*step/(2*np.pi)
+        for t in np.arange(first,seq[-1],step):
+            if not origin<=t<origin+3:continue
+            idx=times.searchsorted(t)
+            if idx==0 or idx>=len(times):continue
+            if min(t-times[idx-1],times[idx]-t)<.54*step or times[idx]-times[idx-1]>4.5*step:continue
+            nearby=keys[max(0,idx-4):idx+4]
+            center=int(np.median(nearby))
+            pitches=np.arange(max(60,center-7),min(89,center+8))
+            bins=np.rint(440*2**((pitches[:,None]-69)/12)*np.arange(1,6)*4096/SR).astype(int)
+            pos=np.rint((t+step*np.array([-.22,.33,.51]))*SR).astype(int)[:,None]+np.arange(-800,800)
+            spectrum=abs(rfft(y[pos.clip(0,len(y)-1)]*np.hanning(1600),4096))
+            spec=spectrum[:,bins]
+            current=spec[1:].mean(0)
+            gain=np.maximum(current-.5*spec[0],0)
+            scores=(gain**.72).sum(axis=1)
+            k=int(scores.argmax())
+            p=int(pitches[k])
+            if current.max()<=1e-6:
+                continue
+            ratio=scores[k]/(np.partition(scores,-2)[-2]+1e-6)
+            if ratio<1.5 or current[k,0]<.22*current.max() or current[k,0]<.08*spectrum.max():
+                continue
+            if p in (keys[idx-1],keys[idx]) and spec[0,k,0]>.5*current[k,0]:
+                continue
+            if p not in nearby and abs(p-center)>4:
+                continue
+            yield float(t),p,float(min(times[idx],t+step*.89))
+
+
+def bass_octave_candidates(y,notes):
+    """Check low-key attacks at a longer resolution than the initial piano pass."""
+    repeats = {}
+    for n in notes:
+        repeats.setdefault(n['pitch'],[]).append(n['startTime'])
+    for n in notes:
+        p=n['pitch']-12
+        if not 33<=p<45 or n['confidence']<.72 or n['duration']<.085:
+            continue
+        t=n['startTime']
+        times=repeats[n['pitch']]
+        if bisect_left(times,t+2.)-bisect_left(times,t-2.)<2:
+            continue
+        hz=440*2**((p-69)/12)
+        ticks=np.rint((t+np.array([-.09,-.06,.04,.07,.10]))*SR).astype(int)
+        pos=ticks[:,None]+np.arange(-1600,1600)
+        x=abs(rfft(y[pos.clip(0,len(y)-1)]*np.hanning(3200),8192))
+        bins=np.rint(np.arange(1,6)*hz*8192/SR).astype(int)
+        power=x[:,bins]
+        mag=power[2:].max(0)
+        rise=np.maximum(mag-power[:2].mean(0),0)/(mag[1]+1e-5)
+        # Require a fresh fundamental and independently rising third partial.
+        # A lone octave or the fourth partial is insufficient.
+        if mag[1]<1e-5 or rise[0]<.15 or rise[1]<.8 or rise[2]<.16 or mag[1]<.22*x.max():
+            continue
+        if rise[2]>1 or rise[4]>rise[1]:
+            continue
+        yield t,p,min(n["endTime"],t+.36)
+
+
+def recover_parts(y,notes):
+    """Insert verified attacks only in free space on the same key."""
+    occupied = {}
+    for n in notes:
+        occupied.setdefault(n['pitch'],[]).append(n)
+    extra = []
+    for detector in (rapid_candidates,bass_octave_candidates):
+        for t,p,stop in detector(y,notes):
+            if stop-t<.05 or any(a['startTime']<stop+.012 and a['endTime']>t-.025
+                                 for a in occupied.get(p,())):
+                continue
+            n=note_event(p,t,stop,.68)
+            n.update(id="recheck-"+str(len(extra)),velocity=.61 if p>=60 else .49)
+            occupied.setdefault(p,[]).append(n)
+            extra.append(n)
+    return sorted(notes+extra,key=lambda n:(n['startTime'],n['pitch']))
 
 
 def clarify_runs(y, events):

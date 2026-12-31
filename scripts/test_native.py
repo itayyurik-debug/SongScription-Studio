@@ -42,6 +42,47 @@ class PianoTests(unittest.TestCase):
                for i in range(20) if i!=9]
         self.assertEqual(clarify_runs(np.zeros(44100),raw),raw)
 
+    def test_bass_pair_needs_independent_lower_harmonics(self):
+        from piano_focus import recover_parts, SR
+        from notes import note_event
+        t = np.arange(SR)/SR
+        f = 440 * 2**((40-69)/12)
+        raw = [dict(note_event(52,a,a+.2,.91),id=str(a)) for a in (.2,.6)]
+        gate = ((t>.2)&(t<.4)) | ((t>.6)&(t<.8))
+        tone = lambda k: np.sin(2*np.pi*f*k*t)*gate
+        self.assertEqual(recover_parts(tone(2),raw),raw)
+        result = recover_parts(tone(2)+.5*tone(1)+.4*tone(3),raw)
+        self.assertEqual([n["pitch"] for n in result],[40,52,40,52])
+        self.assertEqual(recover_parts(tone(2)+.5*tone(1)+.4*tone(3),result),result)
+
+    def test_treble_hole_above_bass_requires_an_attack(self):
+        from piano_focus import recover_parts, SR
+        from notes import note_event
+        raw=[dict(note_event(60+i%5,.1*i,.1*i+.08,.9),id=str(i))
+             for i in range(20) if i!=9]
+        raw.extend(dict(note_event(45,i*.5,i*.5+.2,.8),id=f"low{i}") for i in range(4))
+        raw.sort(key=lambda n:(n['startTime'],n['pitch']))
+        t=np.arange(SR*2)/SR
+        self.assertEqual(recover_parts(t*0,raw),raw)
+        f=440*2**((64-69)/12)
+        y=(np.sin(2*np.pi*f*t)+.5*np.sin(4*np.pi*f*t))*((t>.9)&(t<.99))
+        result=recover_parts(y,raw)
+        added=[n for n in result if n["id"].startswith("recheck-")]
+        self.assertEqual([n["pitch"] for n in added],[64])
+        self.assertAlmostEqual(added[0]["startTime"],.9)
+
+    def test_bass_tail_stops_at_reattack_or_silence(self):
+        from piano_focus import bass_releases, SR
+        from notes import note_event
+        t=np.arange(SR)/SR
+        f=440*2**((48-69)/12)
+        tone=np.sin(2*np.pi*f*t)+.4*np.sin(4*np.pi*f*t)
+        notes=[note_event(48,.12,.24,.9),note_event(48,.31,.5,.88)]
+        bass_releases(tone*(t<.42),notes)
+        self.assertGreater(notes[0]["endTime"],.28)
+        self.assertLessEqual(notes[0]["endTime"],.31)
+        self.assertEqual(notes[1]["endTime"],.5)
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event

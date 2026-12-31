@@ -1,5 +1,9 @@
 # SongScription Studio for Windows
 
+## Version 1.6
+
+The piano focus pass checks gaps in fast upper lines against local harmonic energy and a recurring pulse. Lower octaves require a repeated upper key and evidence from the fundamental and odd harmonics. A second pass verifies release times for short repeated bass notes. These are estimates, particularly when several instruments play the same pitches.
+
 ## Version 1.4
 
 Exact piano keeps high-confidence native timings on clean recordings and checks the waveform for missing bass attacks and gaps in fast runs on mixed recordings. Arrangement can retain bass during a rest in the lead. Chord detection checks seventh and ninth evidence and rejects ambiguous suspensions. Staff assignment follows simultaneous notes near middle C and is shared with MusicXML.

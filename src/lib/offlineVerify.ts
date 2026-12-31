@@ -1,3 +1,4 @@
+import {recheckParts} from './offlineRecheck';
 import type {Note} from '../types';
 import {Spectrum,mixSampleRate as sr} from './offlineMixDsp';
 import {midiToFreq,midiToNoteName} from './musicTheory';
@@ -97,5 +98,5 @@ export function verifyAttacks(samples:Float32Array,notes:Note[],raw:Note[]){
     }
     prev.set(n.pitch,n);
   }
-  return combined;
+  return recheckParts(samples,combined);
 }
