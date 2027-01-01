@@ -151,6 +151,41 @@ class PianoTests(unittest.TestCase):
         self.assertLess(notes[0]['velocity'],notes[1]['velocity'])
         self.assertLess(notes[1]['velocity'],1.)
 
+    def test_repeated_partner_requires_a_fresh_centered_attack(self):
+        from piano_focus import restore_pairs, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        events=[note_event(k,s,s+.13,.9) for s in (.2,.6,1.,1.4)
+                for k in ((65,69) if s not in (.6,1.4) else (65,))]
+        phase=2*np.pi*440*t
+        tone=np.sin(phase)+.28*np.sin(2*phase)
+        self.assertEqual(list(restore_pairs(tone,events)),[])
+        gate=(t>=.6)&(t<.75)
+        self.assertEqual(list(restore_pairs(gate*tone,events)),[(.6,69,.73)])
+        self.assertEqual(list(restore_pairs(gate*np.sin(phase),events)),[])
+
+    def test_masked_bass_needs_a_synchronized_moving_line(self):
+        from piano_focus import restore_bass, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        audio=np.zeros_like(t)
+        notes=[]
+        raw=[]
+        for i,key in enumerate((40,43,45,40,43,45)):
+            s=.15+i*.3
+            notes.append(note_event(68+i%2,s,s+.1,.9))
+            raw.append(note_event(key-12,s,s+.2,.85))
+            phase=2*np.pi*440*2**((key-69)/12)*t
+            audio+=((t>=s)&(t<s+.21))*(np.sin(phase)+.4*np.sin(2*phase)+.3*np.sin(3*phase))
+        bass=list(restore_bass(audio,notes,raw))
+        self.assertEqual([p for _,p,_ in bass],[40,43,45,40,43,45])
+        self.assertTrue(all(.14<e-s<.29 for s,_,e in bass))
+        self.assertFalse(list(restore_bass(audio,[],raw)))
+        self.assertFalse(list(restore_bass(audio,notes,raw[:3])))
+        self.assertFalse(list(restore_bass(np.zeros_like(t),notes,raw)))
+        self.assertFalse(list(restore_bass(audio,sorted(notes+[
+            note_event(p,s,e,.9) for s,p,e in bass],key=lambda n:n['startTime']),raw)))
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event

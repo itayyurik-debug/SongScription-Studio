@@ -98,7 +98,7 @@ export function verifyAttacks(samples:Float32Array,notes:Note[],raw:Note[]){
     }
     prev.set(n.pitch,n);
   }
-  const resolved=resolveClashes(samples,recheckParts(samples,combined));
+  const resolved=resolveClashes(samples,recheckParts(samples,combined,raw));
   const peaks=resolved.map(n=>{
     const start=Math.max(0,Math.round(n.startTime/.02));
     let peak=0;

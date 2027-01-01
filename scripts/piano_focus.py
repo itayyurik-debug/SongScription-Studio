@@ -414,7 +414,7 @@ def piano_events(y, raw):
                     rejected.add(n["id"])
         result = [n for n in result if n["id"] not in rejected]
     result = clarify_runs(y,result)
-    result = recover_parts(y,result)
+    result = recover_parts(y,result,raw)
     result = refine_phrases(y,result)
     bass_releases(y,result)
     return shape_dynamics(resolve_clashes(y,result),energy)
@@ -541,14 +541,92 @@ def bass_octave_candidates(y,notes):
         yield t,p,min(n["endTime"],t+.36)
 
 
-def recover_parts(y,notes):
+def restore_bass(y,notes,raw):
+    """Confirm masked moving bass when the upper part attacks in sync."""
+    times={}
+    highs=[n['startTime'] for n in notes if 60<=n['pitch']<=88]
+    attacks=[n['startTime'] for n in notes]
+    window=np.hanning(4000).astype('f')
+    offsets=np.arange(-2000,2000)
+    phases=np.array([-.09,-.055,.04,.07,.1,.135,.17,.21,.25,.29,.34,.39,.44])
+    candidates=[]
+    for n in sorted(raw,key=lambda n:n['startTime']):
+        t=n['startTime']
+        if n['confidence']<.55 or bisect_left(highs,t-.055)==bisect_left(highs,t+.055):continue
+        for p in (n['pitch'],n['pitch']+12):
+            if not 36<=p<=48 or t-times.get(p,-1)<.12:continue
+            times[p]=t
+            freq=440*2**((p-69)/12)*8192/SR
+            bins=np.rint(freq*np.arange(1,5)).astype(int)
+            # The coarse pass may lock to the octave below the key. Require
+            # a centered fundamental in three frames plus rising harmonics.
+            frames=t+phases
+            pos=np.rint(frames*SR).astype(int)[:,None]+offsets
+            mag=abs(rfft(y[pos.clip(0,len(y)-1)]*window,8192))
+            v=mag[:,bins]
+            power=v[2:5].mean(0)
+            rise=(power-v[:2].mean(0))/(power[0]+1e-5)
+            strength=power[0]/(mag[2:5].mean(0).max()+1e-5)
+            if strength<.4 or rise[0]<.45 or rise[1]<.085:continue
+            band=mag[2:5,bins[0]-5:bins[0]+6]
+            peak_offsets=band.argmax(1)-5
+            if max(abs(peak_offsets+bins[0]-freq))>.026*freq or v[5,0]<.54*power[0]:continue
+            if rise[2]<.06 and rise[3]<.15:continue
+            stop=6
+            while stop<len(v) and v[stop,0]>.4*power[0] and v[stop,0]<v[stop-1,0]*1.55:
+                stop+=1
+            candidates.append((t,p,float(frames[stop-1]+.018)))
+    for i,(t,p,end) in enumerate(candidates):
+        local=[(s,k) for s,k,_ in candidates[max(0,i-16):i+17] if abs(s-t)<2.8]
+        if len(set(k for s,k in local))<3 or sum(k==p for s,k in local)<2:continue
+        if not any(abs(s-t)<1.1 and k!=p for s,k in local):continue
+        lo,hi=bisect_left(attacks,t-.1),bisect_left(attacks,t+.1)
+        if any(abs(p-n['pitch'])<=1 for n in notes[lo:hi]):continue
+        if i+1<len(candidates):end=min(end,candidates[i+1][0])
+        yield float(t),p,min(end,len(y)/SR)
+
+
+def restore_pairs(y,notes):
+    """Recheck missing chord tones only in recurring simultaneous attacks."""
+    line=[n for n in notes if 55<=n['pitch']<=90]
+    if len(line)<6:return
+    times=np.array([n['startTime'] for n in line])
+    pairs={}
+    for i,n in enumerate(line):
+        t,p=times[i],n['pitch']
+        for m in line[i+1:i+9]:
+            if m['startTime']-t>.035:break
+            k=m['pitch']
+            if not 2<=abs(p-k)<=10:continue
+            for a,b in ((p,k),(k,p)):
+                pairs.setdefault(a,{}).setdefault(b,[]).append(t)
+    for i,n in enumerate(line):
+        t,p=times[i],n['pitch']
+        if p not in pairs:continue
+        for k,hits in pairs[p].items():
+            a,b=bisect_left(hits,t-4.),bisect_left(hits,t+4.)
+            if b-a<2 or min(abs(s-t) for s in hits[a:b])>1.6:continue
+            # Nearby keys can explain the same short-window peak.
+            if any(abs(m['pitch']-k)<=1 and m['startTime']<t+.085 and m['endTime']>t-.03
+                   for m in line[max(0,i-10):i+10]):continue
+            levels=tone_map(y,t+np.array([-.065,-.035,.02,.04,.065]),np.array([p,k-1,k,k+1]),1600)
+            before=levels[:2,2].mean(0)
+            power=levels[2:].mean(0)
+            peak=power[2,0]
+            if peak<.2*power.max()+1e-5 or peak<1.6*max(power[1,0],power[3,0]):continue
+            if peak<1.55*before[0] or power[2,1]<.08*peak:continue
+            yield float(t),k,float(min(t+.16,n['endTime']))
+
+
+def recover_parts(y,notes,raw=()):
     """Insert verified attacks only in free space on the same key."""
     occupied = {}
     for n in notes:
         occupied.setdefault(n['pitch'],[]).append(n)
     extra = []
-    for detector in (rapid_candidates,bass_octave_candidates,low_recheck):
-        for t,p,stop in detector(y,notes):
+    for candidates in (rapid_candidates(y,notes),bass_octave_candidates(y,notes),
+                       low_recheck(y,notes),restore_bass(y,notes,raw),restore_pairs(y,notes)):
+        for t,p,stop in candidates:
             if stop-t<.05 or any(a['startTime']<stop+.012 and a['endTime']>t-.025
                                  for a in occupied.get(p,())):
                 continue

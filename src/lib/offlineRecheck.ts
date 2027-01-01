@@ -19,12 +19,12 @@ function analyzer(samples:Float32Array, width:number, size:number){
       magnitude[j]=Math.sqrt(fft.re[j]**2+fft.im[j]**2);
       peak=Math.max(peak,magnitude[j]);
     }
-    function centered(key:number,harmonic:number){
+    function centered(key:number,harmonic:number,relative=0){
       const target=midiToFreq(key)*harmonic*size/sr;
       const bin=Math.round(target);
       let best=bin;
       for(let i=bin-6;i<=bin+6;i++)if(magnitude[i]>magnitude[best])best=i;
-      return Math.abs(target-best)<1.6;
+      return Math.abs(target-best)<(relative?relative*target:1.6);
     }
     return {peak,centered,at:(key:number,harmonic:number)=>magnitude[Math.round(midiToFreq(key)*harmonic*size/sr)]};
   };
@@ -250,7 +250,99 @@ export function resolveClashes(samples:Float32Array,notes:Note[]){
   return result.filter(n=>!removed.has(n));
 }
 
-export function recheckParts(samples:Float32Array, notes:Note[]){
+// A chord partner must recur locally and have its own new spectral peak.
+function restorePairs(samples:Float32Array,notes:Note[],insert:Insert){
+  const line=notes.filter(n=>n.pitch>=55 && n.pitch<=90);
+  if(line.length<6)return;
+  const spectrum=analyzer(samples,1600,4096);
+  const pairs=new Map<number,Map<number,number[]>>();
+  function observe(a:number,b:number,t:number){
+    const partners=pairs.get(a)??new Map<number,number[]>();
+    const times=partners.get(b)??[];
+    times.push(t);
+    partners.set(b,times);
+    pairs.set(a,partners);
+  }
+  for(const [i,n] of line.entries()){
+    for(let j=i+1;j<Math.min(i+9,line.length);j++){
+      const m=line[j];
+      if(m.startTime-n.startTime>.035)break;
+      const distance=Math.abs(m.pitch-n.pitch);
+      if(distance<2 || distance>10)continue;
+      observe(n.pitch,m.pitch,n.startTime);
+      observe(m.pitch,n.pitch,n.startTime);
+    }
+  }
+  for(const [i,n] of line.entries()){
+    const t=n.startTime,partners=pairs.get(n.pitch);
+    if(!partners)continue;
+    for(const [k,hits] of partners){
+      const local=hits.filter(s=>Math.abs(s-t)<4);
+      if(local.length<2 || !local.some(s=>Math.abs(s-t)<=1.6))continue;
+      if(line.slice(Math.max(0,i-10),i+10).some(m=>Math.abs(m.pitch-k)<=1 &&
+          m.startTime<t+.085 && m.endTime>t-.03))continue;
+      const [a,b,c,d,e]=[-.065,-.035,.02,.04,.065].map(dt=>spectrum(t+dt));
+      const power=(key:number,h=1)=>(c.at(key,h)+d.at(key,h)+e.at(key,h))/3;
+      let strongest=0;
+      for(const key of [n.pitch,k-1,k,k+1])
+        for(let h=1;h<=5;h++)strongest=Math.max(strongest,power(key,h));
+      const peak=power(k);
+      if(peak<.2*strongest+1e-5 || peak<1.6*Math.max(power(k-1),power(k+1)))continue;
+      if(peak<1.55*(a.at(k,1)+b.at(k,1))/2 || power(k,2)<.08*peak)continue;
+      insert(k,t,Math.min(t+.16,n.endTime));
+    }
+  }
+}
+
+// Recheck bass candidates that coincide with a treble attack. Never add
+// a lone octave from the coarse pass without a moving line in the audio.
+function restoreBass(samples:Float32Array,notes:Note[],raw:Note[],insert:Insert){
+  const spectrum=analyzer(samples,4000,8192);
+  const high=notes.filter(n=>n.pitch>=60 && n.pitch<=88);
+  const last=new Map<number,number>();
+  const candidates:{t:number,p:number,end:number}[]=[];
+  const offsets=[-.09,-.055,.04,.07,.1,.135,.17,.21,.25,.29,.34,.39,.44];
+  let cursor=0;
+  for(const n of [...raw].sort((a,b)=>a.startTime-b.startTime)){
+    const t=n.startTime;
+    while(cursor<high.length && high[cursor].startTime<t-.055)cursor++;
+    if(n.confidence<.55 || cursor===high.length || high[cursor].startTime>=t+.055)continue;
+    for(const p of [n.pitch,n.pitch+12]){
+      if(p<36 || p>48 || t-(last.get(p)??-1)<.12)continue;
+      last.set(p,t);
+      const body=offsets.slice(2,5).map(dt=>spectrum(t+dt));
+      if(!body.every(f=>f.centered(p,1,.026)))continue;
+      const power=(h:number)=>body.reduce((s,f)=>s+f.at(p,h),0)/3;
+      const root=power(1);
+      if(root<.4*(body.reduce((s,f)=>s+f.peak,0)/3+1e-5))continue;
+      const a=spectrum(t+offsets[0]),b=spectrum(t+offsets[1]);
+      const rise=(h:number)=>(power(h)-.5*(a.at(p,h)+b.at(p,h)))/(root+1e-5);
+      if(rise(1)<.45 || rise(2)<.085 || (rise(3)<.06 && rise(4)<.15))continue;
+      let prev=spectrum(t+offsets[5]).at(p,1);
+      if(prev<.54*root)continue;
+      let stop=6;
+      for(;stop<offsets.length;stop++){
+        const current=spectrum(t+offsets[stop]).at(p,1);
+        if(current<=.4*root || current>=prev*1.55)break;
+        prev=current;
+      }
+      candidates.push({t,p,end:t+offsets[stop-1]+.018});
+    }
+  }
+  cursor=0;
+  for(const [i,{t,p,end}] of candidates.entries()){
+    const local=candidates.slice(Math.max(0,i-16),i+17).filter(c=>Math.abs(c.t-t)<2.8);
+    if(new Set(local.map(c=>c.p)).size<3 || local.filter(c=>c.p===p).length<2)continue;
+    if(!local.some(c=>Math.abs(c.t-t)<1.1 && c.p!==p))continue;
+    while(cursor<notes.length && notes[cursor].startTime<t-.1)cursor++;
+    let taken=false;
+    for(let j=cursor;j<notes.length && notes[j].startTime<t+.1;j++)
+      if(Math.abs(notes[j].pitch-p)<=1){taken=true;break}
+    if(!taken)insert(p,t,Math.min(end,candidates[i+1]?.t??Infinity));
+  }
+}
+
+export function recheckParts(samples:Float32Array, notes:Note[], raw:Note[]=[]){
   const byKey=Array.from({length:128},()=>[] as Note[]);
   for(const n of notes)byKey[n.pitch].push(n);
   const added:Note[]=[];
@@ -278,6 +370,8 @@ export function recheckParts(samples:Float32Array, notes:Note[]){
     insert(pitch,t,Math.min(t+.36,n.endTime));
   }
   checkWeakBass(notes,samples,byKey,insert);
+  if(raw.length)restoreBass(samples,notes,raw,insert);
+  restorePairs(samples,notes,insert);
   const removed=reviewPhrases(samples,notes,insert);
   return [...notes.filter(n=>!removed.has(n)),...added].sort((a,b)=>a.startTime-b.startTime || a.pitch-b.pitch);
 }

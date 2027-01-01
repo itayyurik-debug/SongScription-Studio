@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.songscription"
-    android:versionCode="8" android:versionName="1.7">
+    android:versionCode="9" android:versionName="1.8">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <application android:label="SongScription Studio" android:allowBackup="false"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"

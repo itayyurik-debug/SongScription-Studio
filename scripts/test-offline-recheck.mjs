@@ -54,5 +54,19 @@ assert.equal(merged.length, 1);
 assert.equal(merged[0].endTime, .46);
 held.fill(0, Math.round(.27 * sr), Math.round(.33 * sr));
 assert.deepEqual(resolveClashes(held, repeats), repeats);
-console.log('Offline phrase, bass and attack tests passed.');
+const chords = [.2, .6, 1, 1.4].flatMap((s,i)=>i%2?[note(65,s,.13)]:[note(65,s,.13),note(69,s,.13)]);
+assert.equal(recheckParts(tone(69, .6, .75, [1,.28]), chords).length, 7);
+assert.equal(recheckParts(tone(69, .6, .75, [1]), chords).length, 6);
+const walking = [40,43,45,40,43,45], mix = new Float32Array(2*sr);
+const upper = [], raw = [];
+walking.forEach((p,i)=>{
+  const t=.15+i*.3, sample=tone(p,t,t+.21,[1,.4,.3]);
+  upper.push(note(68+i%2,t,.1));
+  raw.push(note(p-12,t,.2));
+  for(let j=0;j<mix.length;j++)mix[j]+=sample[j];
+});
+assert.deepEqual(recheckParts(mix, upper, raw).filter(n=>n.pitch<60).map(n=>n.pitch), walking);
+assert.equal(recheckParts(mix, upper, raw.slice(0,3)).length, upper.length);
+assert.equal(recheckParts(mix, [], raw).length, 0);
+console.log('Offline phrase, bass, repeated chord and attack tests passed.');
 
