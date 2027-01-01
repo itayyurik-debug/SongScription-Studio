@@ -416,7 +416,9 @@ def piano_events(y, raw):
     result = clarify_runs(y,result)
     result = recover_parts(y,result,raw)
     result = refine_phrases(y,result)
+    result = restore_registers(y,result,raw)
     bass_releases(y,result)
+    octave_releases(y,result)
     return shape_dynamics(resolve_clashes(y,result),energy)
 
 
@@ -616,6 +618,191 @@ def restore_pairs(y,notes):
             if peak<.2*power.max()+1e-5 or peak<1.6*max(power[1,0],power[3,0]):continue
             if peak<1.55*before[0] or power[2,1]<.08*peak:continue
             yield float(t),k,float(min(t+.16,n['endTime']))
+
+
+def octave_releases(y,notes):
+    """Trace paired bass decays through dips in a single partial."""
+    by_key={}
+    for n in notes:by_key.setdefault(n['pitch'],[]).append(n)
+    for p in range(33,45):
+        lower=by_key.get(p,[])
+        upper=by_key.get(p+12,[])
+        if not lower or not upper:continue
+        times=[n['startTime'] for n in upper]
+        for i,n in enumerate(lower):
+            t=n['startTime']
+            j=bisect_left(times,t-.045)
+            if j>=len(times) or times[j]>t+.045:continue
+            high=upper[j]
+            stop=min(len(y)/SR,t+.4,lower[i+1]['startTime'] if i+1<len(lower) else np.inf,
+                     times[j+1] if j+1<len(times) else np.inf)
+            if stop-min(high['endTime'],n['endTime'])<.02:continue
+            grid=np.arange(t+.04,stop,.015)
+            if len(grid)<7:continue
+            body=tone_map(y,grid,np.array([p]),2800)[:,0,:3]
+            reference=body[:6].max(0)
+            if np.min(reference)<.03*reference.max()+1e-5:continue
+            ratio=body/reference
+            for m in (n,high):
+                first=grid.searchsorted(m['endTime'])
+                if first<4:continue
+                for k in range(first,len(grid)):
+                    if np.count_nonzero(ratio[k]>.23)<2:break
+                    if ratio[k,1]<.15 and ratio[k,0]<.4:break
+                    if np.count_nonzero(ratio[k]>.2+ratio[k-1]*1.35)>=2:break
+                    m['endTime']=float(grid[k])
+                    m['duration']=m['endTime']-m['startTime']
+
+
+def running_voice(y,notes):
+    """Interpolate the beat between close attacks, then check actual pitches."""
+    line=[n for n in notes if 60<=n['pitch']<=88]
+    times=np.array([n['startTime'] for n in line])
+    keys=np.array([n['pitch'] for n in line])
+    for i in range(1,len(line)):
+        gap=times[i]-times[i-1]
+        if not .165<gap<.50:continue
+        lo,hi=times.searchsorted([times[i]-1.9,times[i]+1.6])
+        local=keys[lo:hi]
+        if len(local)<18 or np.percentile(local,90)-np.percentile(local,10)>9:continue
+        intervals=np.diff(times[lo:hi])
+        steps=intervals[(intervals>.072)&(intervals<.15)]
+        if len(steps)<.35*len(local):continue
+        steady=len(steps)>.60*len(local)
+        step=np.median(steps)
+        count=round(gap/step)
+        if not 2<=count<=5 or abs(gap-count*step)>.43*step:continue
+        center=round(np.median(local))
+        pitches=np.arange(max(60,center-7),min(89,center+8))
+        for t in np.linspace(times[i-1],times[i],count+1)[1:-1]:
+            parts=tone_map(y,t+step*np.array([-.76,-.42,.10,.36,.62]),pitches,1500)
+            before=parts[:2].mean(0)
+            body=parts[2:].mean(0)
+            gain=np.maximum(0,body-.75*before)
+            scores=gain@np.array([1.,.8,.5,.4,.3])
+            k=scores.argmax()
+            p=int(pitches[k])
+            if not 0<k<len(scores)-1 or (local==p).sum()<2:continue
+            peak=body[k,0]
+            if peak<max(.2*body.max(),(1.15 if steady else 1.35)*before[k,0],1e-5):continue
+            if peak<1.4*max(body[k-1,0],body[k+1,0]):continue
+            if scores[k]<(1.07 if steady else 1.24)*np.partition(scores,-2)[-2]:continue
+            if any(n['pitch']==p and n['startTime']<t+.90*step and n['endTime']>t-.025 for n in line[lo:hi]):continue
+            yield float(t),p,float(min(t+.82*step,times[i]))
+
+
+def review_octaves(y,notes):
+    """Resolve recurring octave images without moving a genuine high voice."""
+    times=[n['startTime'] for n in notes]
+    candidates={}
+    for i,n in enumerate(notes):
+        t,p=times[i],n['pitch']
+        if not 58<=p<=92 or n['duration']>.32:continue
+        a,b=bisect_left(times,t-.065),bisect_left(times,t+.065)
+        doubled=any(m['pitch']==p-12 for m in notes[a:b])
+        if not doubled and p<72:continue
+        frames=t+np.array([-.055,-.03,.02,.05,.08])
+        parts=tone_map(y,frames,np.array([p-12,p]),1800)
+        sound=parts[2:].mean(0)
+        rise=(sound-parts[:2].mean(0))/(sound.max()+1e-6)
+        # Tones with strong separate upper harmonics are not simple images.
+        if rise[0,0]<.27 or rise[1,0]<.48 or rise[1,3]>.055:continue
+        if doubled and rise[1,1]<.19 and rise[0,2]>.07:
+            action='overtone'
+        elif p>=72 and rise[1,2]<.035 and rise[0,0]>.30:
+            action='line'
+        else:continue
+        candidates.setdefault((p,action),[]).append((i,t,doubled))
+    notes=notes.copy()
+    removed=set()
+    for (p,action),hits in candidates.items():
+        stamps=[s for _,s,_ in hits]
+        for i,t,doubled in hits:
+            if bisect_left(stamps,t+2.5)-bisect_left(stamps,t-2.5)<3:continue
+            a,b=bisect_left(times,t-1.5),bisect_left(times,t+1.5)
+            near=notes[a:b]
+            if action=='line':
+                # Only move an isolated leap back into a fast, narrow run.
+                line=[n['pitch'] for n in near if p-18<=n['pitch']<=p+5]
+                if len(line)<13 or line.count(p-12)<2:continue
+                if np.median(line)>p-6 or sum(k>p-3 for k in line)>.23*len(line):continue
+                if not doubled:
+                    if any(n['pitch']==p-12 and n['startTime']<notes[i]['endTime'] and
+                          n['endTime']>t for n in near):continue
+                    n=notes[i]
+                    fixed=note_event(p-12,t,n['endTime'],n['confidence'])
+                    notes[i]=dict(fixed,id=n['id'],velocity=n['velocity'])
+                    continue
+            elif not any(n['pitch']==p-24 for n in near):continue
+            removed.add(i)
+    return sorted((n for i,n in enumerate(notes) if i not in removed),key=lambda n:(n['startTime'],n['pitch']))
+
+
+def recurring_bass(y,notes,raw):
+    """Find renewed low strikes between other attacks on the same keys."""
+    times=[n['startTime'] for n in notes]
+    pairs=[]
+    keys={}
+    for i,n in enumerate(notes):
+        p,t=n['pitch'],times[i]
+        if 45<=p<=56:
+            keys.setdefault(p,[]).append(t)
+            if any(m['pitch']==p-12 for m in notes[bisect_left(times,t-.05):bisect_left(times,t+.05)]):
+                pairs.append((t,p))
+    runs=[s for s,_ in pairs]
+    window=np.hanning(3200).astype('f')
+    for n in raw:
+        t,p=n['startTime'],n['pitch']
+        if not 45<=p<=56 or n['confidence']<.8 or n['duration']<.08:continue
+        hits=keys.get(p,())
+        recent=hits[bisect_left(hits,t-2.7):bisect_left(hits,t+2.7)]
+        if not any(abs(s-t)>.3 for s in recent):continue
+        nearby=notes[bisect_left(times,t-.145):bisect_left(times,t+.145)]
+        present=any(abs(t-v['startTime'])<.06 and v['pitch']==p for v in nearby)
+        if any(v['pitch']==p-12 for v in nearby):continue
+        same=pairs[bisect_left(runs,t-2.5):bisect_left(runs,t+2.5)]
+        in_run=sum(abs(k-p)<=3 for _,k in same)>=2 or any(k==p and abs(t-s)<.75 for s,k in same)
+        if present and not in_run:continue
+        # A trough can occur well after the previous attack. Measure the
+        # rise from this trough and check pitch over multiple frames.
+        f=440*2**((p-69)/12)*8192/SR
+        frames=t+np.array([-.085,-.05,-.025,.01,.035,.06,.085])
+        pos=np.rint(frames*SR).astype(int)[:,None]+np.arange(-1600,1600)
+        spec=abs(rfft(y[pos.clip(0,len(y)-1)]*window,8192))
+        v=spec[:,np.rint(f*np.arange(1,7)*.5).astype(int)]
+        peak=v[3:].max(0)
+        rise=(peak-v[:3].min(0))/(peak[1]+1e-5)
+        band=round(f)
+        offsets=spec[4:,band-4:band+5].argmax(1)-4
+        if max(abs(offsets+band-f))>.028*f or peak[1]<.45*spec.max() or rise[1]<.7:continue
+        if any(.06<t-s<.29 for s in recent):continue
+        if not present and rise[3]>.1 and (rise[2]>.12 or rise[5]>.1 or in_run):
+            yield t,p,n['endTime']
+        if not in_run or rise[3]<.2:continue
+        if (rise[0]>.1 and rise[2]>.16) or (rise[0]>.35 and rise[3]>.22 and any(k==p for s,k in same)):
+            yield t,p-12,n['endTime']
+
+
+def restore_registers(y,notes,raw):
+    by_key={}
+    for n in notes:
+        by_key.setdefault(n['pitch'],[]).append(n)
+    extra=[]
+    for t,p,stop in recurring_bass(y,notes,raw):
+        if stop-t<.05 or any(n['startTime']<stop+.012 and n['endTime']>t-.025
+                             for n in by_key.get(p,())):continue
+        n=note_event(p,float(t),float(stop),.68)
+        n.update(id="rebass-"+str(len(extra)),velocity=.51)
+        extra.append(n)
+        by_key.setdefault(p,[]).append(n)
+    checked=review_octaves(y,sorted(notes+extra,key=lambda n:n['startTime']))
+    additions=[]
+    for t,p,stop in running_voice(y,checked):
+        if stop-t<.05:continue
+        n=note_event(p,t,stop,.68)
+        n.update(id="pulse-gap-"+str(len(additions)),velocity=.6)
+        additions.append(n)
+    return sorted(checked+additions,key=lambda n:(n['startTime'],n['pitch']))
 
 
 def recover_parts(y,notes,raw=()):

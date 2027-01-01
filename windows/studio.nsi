@@ -10,7 +10,7 @@ RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 SetCompressor zlib
 SetCompress off
-BrandingText "${NAME} 1.9"
+BrandingText "${NAME} 1.10"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
@@ -29,7 +29,7 @@ Section "Studio and offline transcription engine" Core
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${NAME}.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.9.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.10.0"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\${NAME}.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1

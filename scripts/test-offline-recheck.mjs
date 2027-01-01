@@ -8,7 +8,7 @@ const bundle = buildSync({
 }).outputFiles[0].text;
 const module = {};
 new Function('module', bundle)(module);
-const {recheckParts, resolveClashes} = module.exports;
+const {recheckParts, resolveClashes, reviewOctaves} = module.exports;
 const sr = 22050;
 function note(pitch, startTime, duration, confidence = .9) {
   return {id: String(startTime), pitch, startTime, duration, confidence,
@@ -68,5 +68,26 @@ walking.forEach((p,i)=>{
 assert.deepEqual(recheckParts(mix, upper, raw).filter(n=>n.pitch<60).map(n=>n.pitch), walking);
 assert.equal(recheckParts(mix, upper, raw.slice(0,3)).length, upper.length);
 assert.equal(recheckParts(mix, [], raw).length, 0);
-console.log('Offline phrase, bass, repeated chord and attack tests passed.');
+const imageLine = [], imageAudio = new Float32Array(sr*2), realOctave = new Float32Array(sr*2);
+for(let i=0;i<19;i++){
+  const t=.1+i*.1, p=[3,8,13].includes(i)?81:69+i%3;
+  imageLine.push(note(p,t,.08));
+  if(p!==81)continue;
+  const masked=tone(69,t,t+.09,[.6,1]), real=tone(81,t,t+.09,[0,0,.45]);
+  for(let j=0;j<masked.length;j++){
+    imageAudio[j]+=masked[j];
+    realOctave[j]+=masked[j]+real[j];
+  }
+}
+const checked=reviewOctaves(imageAudio,imageLine);
+assert.deepEqual([3,8,13].map(i=>checked[i].pitch),[69,69,69]);
+assert.deepEqual(reviewOctaves(realOctave,imageLine),imageLine);
+assert.deepEqual(reviewOctaves(imageAudio,imageLine.slice(0,12)),imageLine.slice(0,12));
+const paired = [.2,.6].flatMap(t=>[note(40,t,.14),note(52,t,.14)]);
+const hit = [note(52,1,.14,.94)];
+const both = recheckParts(tone(40,1,1.14,[.45,1,.25,.35]), paired, hit);
+assert.deepEqual(both.filter(n=>n.startTime===1).map(n=>n.pitch),[40,52]);
+const singleKey = recheckParts(tone(40,1,1.14,[0,1,0,.35]), paired, hit);
+assert.ok(!singleKey.some(n=>n.startTime===1 && n.pitch===40));
+console.log('Offline piano tests passed.');
 

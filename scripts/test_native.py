@@ -186,6 +186,72 @@ class PianoTests(unittest.TestCase):
         self.assertFalse(list(restore_bass(audio,sorted(notes+[
             note_event(p,s,e,.9) for s,p,e in bass],key=lambda n:n['startTime']),raw)))
 
+    def test_octave_image_requires_repetition_and_weak_upper_partials(self):
+        from piano_focus import review_octaves, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        line=[]
+        tone=np.zeros_like(t)
+        real=np.zeros_like(t)
+        phase=2*np.pi*440*t
+        for i in range(19):
+            s=.1+i*.1
+            p=81 if i in (3,8,13) else 69+i%3
+            line.append(dict(note_event(p,s,s+.08,.91),id=str(i)))
+            if p==81:
+                gate=(t>=s)&(t<s+.09)
+                tone+=gate*(.6*np.sin(phase)+np.sin(2*phase))
+                real+=gate*.45*np.sin(6*phase)
+        self.assertEqual(review_octaves(tone,line[:12]),line[:12])
+        fixed=review_octaves(tone,line)
+        self.assertEqual([fixed[j]['pitch'] for j in (3,8,13)],[69]*3)
+        self.assertEqual(review_octaves(tone+real,line),line)
+        self.assertEqual(line[3]['pitch'],81)
+
+    def test_paired_decay_respects_the_next_strike_and_silence(self):
+        from piano_focus import octave_releases, SR
+        from notes import note_event
+        t=np.arange(SR)/SR
+        phase=2*np.pi*440*2**((40-69)/12)*t
+        tone=(np.sin(phase)+.6*np.sin(2*phase)+.4*np.sin(3*phase))*(t<.48)
+        pair=[note_event(p,.1,.24,.92) for p in (40,52)]
+        pair.append(note_event(52,.37,.6,.9))
+        octave_releases(t*0,pair)
+        self.assertEqual(pair[0]['endTime'],.24)
+        octave_releases(tone,pair)
+        for n in pair[:2]:
+            self.assertGreater(n['endTime'],.32)
+            self.assertLessEqual(n['endTime'],.37)
+            self.assertAlmostEqual(n['duration'],n['endTime']-n['startTime'])
+
+    def test_running_voice_needs_a_real_attack(self):
+        from piano_focus import running_voice, SR
+        from notes import note_event
+        t=np.arange(3*SR)/SR
+        line=[note_event(63+i%5,i*.1,i*.1+.07,.9) for i in range(25) if i!=12]
+        self.assertFalse(list(running_voice(t*0,line)))
+        phase=2*np.pi*440*2**((65-69)/12)*t
+        tone=(np.sin(phase)+.3*np.sin(2*phase))*((t>1.2)&(t<1.29))
+        recovered=list(running_voice(tone,line))
+        self.assertEqual(len(recovered),1)
+        self.assertEqual(recovered[0][1],65)
+        self.assertAlmostEqual(recovered[0][0],1.2)
+
+    def test_repeated_bass_recovers_only_supported_octave_in_context(self):
+        from piano_focus import recurring_bass, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        notes=[note_event(p,s,s+.14,.9) for s in (.2,.6) for p in (40,52)]
+        raw=[note_event(52,1.,1.14,.94)]
+        phase=2*np.pi*440*2**((40-69)/12)*t
+        high=np.sin(2*phase)+.35*np.sin(4*phase)
+        gate=(t>=1.)&(t<1.14)
+        both=gate*(.45*np.sin(phase)+high+.25*np.sin(3*phase))
+        self.assertEqual([p for _,p,_ in recurring_bass(both,notes,raw)],[52,40])
+        self.assertFalse(list(recurring_bass(both,[],raw)))
+        self.assertNotIn(40,[p for _,p,_ in recurring_bass(high*gate,notes,raw)])
+        self.assertFalse(list(recurring_bass(t*0,notes,raw)))
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event

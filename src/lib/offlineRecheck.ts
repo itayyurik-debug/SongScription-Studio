@@ -342,6 +342,175 @@ function restoreBass(samples:Float32Array,notes:Note[],raw:Note[],insert:Insert)
   }
 }
 
+type OctaveHit = {note:Note; doubled:boolean; line:boolean};
+
+// A single octave is never enough evidence to shift a voice. Look for
+// repeated images of the same key with no independent high attack.
+export function reviewOctaves(samples:Float32Array, notes:Note[]){
+  const spectrum=analyzer(samples,1800,4096);
+  const hits=new Map<number,OctaveHit[]>();
+  for(const [i,n] of notes.entries()){
+    const t=n.startTime,p=n.pitch;
+    if(p<58 || p>92 || n.duration>.32)continue;
+    let left=i,right=i+1;
+    while(left>0 && notes[left-1].startTime>=t-.065)left--;
+    while(right<notes.length && notes[right].startTime<t+.065)right++;
+    const doubled=notes.slice(left,right).some(m=>m.pitch===p-12);
+    if(!doubled && p<72)continue;
+    const [a,b,c,d,e]=[-.055,-.03,.02,.05,.08].map(lag=>spectrum(t+lag));
+    const level=(key:number,h:number)=>(c.at(key,h)+d.at(key,h)+e.at(key,h))/3;
+    let strongest=0;
+    for(const key of [p-12,p])for(let h=1;h<=5;h++)strongest=Math.max(strongest,level(key,h));
+    const rise=(key:number,h:number)=>(level(key,h)-(a.at(key,h)+b.at(key,h))/2)/(strongest+1e-6);
+    if(rise(p-12,1)<.27 || rise(p,1)<.48 || rise(p,4)>.055)continue;
+    const overtone=doubled && rise(p,2)<.19 && rise(p-12,3)>.07;
+    if(!overtone && !(p>=72 && rise(p,3)<.035 && rise(p-12,1)>.30))continue;
+    const key=2*p+Number(overtone);
+    const group=hits.get(key)??[];
+    group.push({note:n,doubled,line:!overtone});
+    hits.set(key,group);
+  }
+  const result=notes.slice(),removed=new Set<Note>();
+  for(const group of hits.values()){
+    if(group.length<3)continue;
+    for(const {note:n,doubled,line} of group){
+      const p=n.pitch,t=n.startTime;
+      if(group.filter(v=>Math.abs(v.note.startTime-t)<2.5).length<3)continue;
+      const near=result.filter(m=>Math.abs(m.startTime-t)<1.5);
+      if(line){
+        const keys=near.map(m=>m.pitch).filter(k=>k>=p-18 && k<=p+5);
+        if(keys.length<13 || keys.filter(k=>k===p-12).length<2 || median(keys)>p-6 ||
+           keys.filter(k=>k>p-3).length>.23*keys.length)continue;
+        if(!doubled){
+          if(near.some(m=>m.pitch===p-12 && m.startTime<n.endTime && m.endTime>t))continue;
+          result[result.indexOf(n)]={...n,pitch:p-12,frequency:midiToFreq(p-12),name:midiToNoteName(p-12)};
+          continue;
+        }
+      }else if(!near.some(m=>m.pitch===p-24))continue;
+      removed.add(n);
+    }
+  }
+  return result.filter(n=>!removed.has(n)).sort((a,b)=>a.startTime-b.startTime || a.pitch-b.pitch);
+}
+
+function checkRenewedBass(samples:Float32Array, notes:Note[],raw:Note[],insert:Insert){
+  const spectrum=analyzer(samples,3200,8192);
+  const keys=Array.from({length:128},()=>[] as number[]);
+  const pairs:Note[]=[];
+  for(const n of notes)keys[n.pitch].push(n.startTime);
+  for(const n of notes)if(n.pitch>=45 && n.pitch<=56 &&
+      keys[n.pitch-12].some(s=>Math.abs(s-n.startTime)<.05))pairs.push(n);
+  for(const n of raw){
+    const p=n.pitch,t=n.startTime;
+    if(p<45 || p>56 || n.confidence<.8 || n.duration<.08)continue;
+    const recent=keys[p].filter(s=>Math.abs(s-t)<2.7);
+    if(!recent.some(s=>Math.abs(s-t)>.3) || recent.some(s=>t-s>.06 && t-s<.29))continue;
+    if(keys[p-12].some(s=>Math.abs(t-s)<.145))continue;
+    const present=recent.some(s=>Math.abs(t-s)<.06);
+    const same=pairs.filter(m=>Math.abs(m.startTime-t)<2.5);
+    const run=same.filter(m=>Math.abs(m.pitch-p)<=3).length>=2 ||
+      same.some(m=>m.pitch===p && Math.abs(t-m.startTime)<.75);
+    if(present && !run)continue;
+    const frames=[-.085,-.05,-.025,.01,.035,.06,.085].map(dt=>spectrum(t+dt));
+    if(!frames.slice(4).every(f=>f.centered(p,1,.028)))continue;
+    const peak=(h:number)=>Math.max(...frames.slice(3).map(f=>f.at(p-12,h)));
+    const rise=(h:number)=>(peak(h)-Math.min(...frames.slice(0,3).map(f=>f.at(p-12,h))))/(peak(2)+1e-5);
+    if(peak(2)<.45*Math.max(...frames.map(f=>f.peak)) || rise(2)<.7)continue;
+    if(!present && rise(4)>.1 && (rise(3)>.12 || rise(6)>.1 || run))insert(p,t,n.endTime);
+    if(run && rise(4)>=.2 && ((rise(1)>.1 && rise(3)>.16) ||
+       (rise(1)>.35 && rise(4)>.22 && same.some(m=>m.pitch===p))))insert(p-12,t,n.endTime);
+  }
+}
+
+function sustainOctaves(samples:Float32Array,notes:Note[]){
+  const spectrum=analyzer(samples,2800,4096);
+  const keys=Array.from({length:128},()=>[] as Note[]);
+  for(const n of notes)keys[n.pitch].push(n);
+  for(let p=33;p<45;p++){
+    const upper=keys[p+12],lower=keys[p];
+    let j=0;
+    for(const [i,n] of lower.entries()){
+      const t=n.startTime;
+      while(j<upper.length && upper[j].startTime<t-.045)j++;
+      const high=upper[j];
+      if(!high || high.startTime>t+.045)continue;
+      const stop=Math.min(samples.length/sr,t+.4,lower[i+1]?.startTime??Infinity,
+        upper[j+1]?.startTime??Infinity);
+      if(stop-Math.min(high.endTime,n.endTime)<.02)continue;
+      const grid:number[]=[],body:number[][]=[];
+      for(let u=t+.04;u<stop;u+=.015){
+        grid.push(u);
+        const frame=spectrum(u);
+        body.push([1,2,3].map(h=>frame.at(p,h)));
+      }
+      if(grid.length<7)continue;
+      const ref=[0,1,2].map(h=>Math.max(...body.slice(0,6).map(row=>row[h])));
+      if(Math.min(...ref)<.03*Math.max(...ref)+1e-5)continue;
+      const ratio=body.map(row=>row.map((v,h)=>v/ref[h]));
+      for(const note of [n,high]){
+        const first=grid.findIndex(u=>u>=note.endTime);
+        if(first<4)continue;
+        for(let k=first;k<grid.length;k++){
+          const levels=ratio[k];
+          if(levels.filter(v=>v>.23).length<2 || (levels[1]<.15 && levels[0]<.4))break;
+          if(levels.filter((v,h)=>v>.2+ratio[k-1][h]*1.35).length>=2)break;
+          note.endTime=grid[k];
+          note.duration=note.endTime-note.startTime;
+        }
+      }
+    }
+  }
+}
+
+function recoverRunningVoice(samples:Float32Array,notes:Note[],insert:Insert){
+  const line=notes.filter(n=>n.pitch>=60 && n.pitch<=88);
+  const spectrum=analyzer(samples,1500,4096);
+  for(let i=1;i<line.length;i++){
+    const t=line[i].startTime,gap=t-line[i-1].startTime;
+    if(gap<=.165 || gap>=.5)continue;
+    let lo=i-1,hi=i+1;
+    while(lo>0 && line[lo-1].startTime>=t-1.9)lo--;
+    while(hi<line.length && line[hi].startTime<t+1.6)hi++;
+    const local=line.slice(lo,hi);
+    if(local.length<18)continue;
+    const keys=local.map(n=>n.pitch).sort((a,b)=>a-b);
+    const percentile=(q:number)=>{
+      const at=(keys.length-1)*q,lower=Math.floor(at);
+      return keys[lower]+(at-lower)*(keys[lower+1]-keys[lower]);
+    };
+    if(percentile(.9)-percentile(.1)>9)continue;
+    const steps=local.slice(1).map((n,j)=>n.startTime-local[j].startTime).filter(d=>d>.072 && d<.15);
+    if(steps.length<.35*local.length)continue;
+    const steady=steps.length>.6*local.length;
+    const step=median(steps),count=Math.round(gap/step);
+    if(count<2 || count>5 || Math.abs(gap-count*step)>.43*step)continue;
+    const center=Math.round(median(keys)),min=Math.max(60,center-7),max=Math.min(88,center+7);
+    for(let slot=1;slot<count;slot++){
+      const start=t-gap+slot*gap/count;
+      const [a,b,c,d,e]=[-.76,-.42,.10,.36,.62].map(dt=>spectrum(start+dt*step));
+      const body=(p:number,h:number)=>(c.at(p,h)+d.at(p,h)+e.at(p,h))/3;
+      const before=(p:number,h:number)=>(a.at(p,h)+b.at(p,h))/2;
+      let best=0,next=0,pitch=0,high=0;
+      for(let p=min;p<=max;p++){
+        let score=0;
+        for(const [j,w] of [1,.8,.5,.4,.3].entries()){
+          const power=body(p,j+1);
+          high=Math.max(high,power);
+          score+=w*Math.max(0,power-.75*before(p,j+1));
+        }
+        if(score>best){next=best;best=score;pitch=p}
+        else next=Math.max(next,score);
+      }
+      if(pitch<=min || pitch>=max || keys.filter(k=>k===pitch).length<2)continue;
+      const peak=body(pitch,1);
+      if(peak<Math.max(.2*high,(steady?1.15:1.35)*before(pitch,1),1e-5))continue;
+      if(peak<1.4*Math.max(body(pitch-1,1),body(pitch+1,1)) || best<(steady?1.07:1.24)*next)continue;
+      if(local.some(n=>n.pitch===pitch && n.startTime<start+.9*step && n.endTime>start-.025))continue;
+      insert(pitch,start,Math.min(start+.82*step,t));
+    }
+  }
+}
+
 export function recheckParts(samples:Float32Array, notes:Note[], raw:Note[]=[]){
   const byKey=Array.from({length:128},()=>[] as Note[]);
   for(const n of notes)byKey[n.pitch].push(n);
@@ -373,5 +542,15 @@ export function recheckParts(samples:Float32Array, notes:Note[], raw:Note[]=[]){
   if(raw.length)restoreBass(samples,notes,raw,insert);
   restorePairs(samples,notes,insert);
   const removed=reviewPhrases(samples,notes,insert);
-  return [...notes.filter(n=>!removed.has(n)),...added].sort((a,b)=>a.startTime-b.startTime || a.pitch-b.pitch);
+  const byTime=(a:Note,b:Note)=>a.startTime-b.startTime || a.pitch-b.pitch;
+  const combined=[...notes.filter(n=>!removed.has(n)),...added].sort(byTime);
+  const firstBass=added.length;
+  if(raw.length)checkRenewedBass(samples,combined,raw,insert);
+  if(added.length>firstBass)combined.push(...added.slice(firstBass));
+  const checked=reviewOctaves(samples,combined.sort(byTime));
+  const firstNew=added.length;
+  recoverRunningVoice(samples,checked,insert);
+  const finished=[...checked,...added.slice(firstNew)].sort(byTime).map(n=>({...n}));
+  sustainOctaves(samples,finished);
+  return finished;
 }
