@@ -28,6 +28,34 @@ class PianoTests(unittest.TestCase):
             self.assertEqual(mobile, run(Path(folder)))
             self.assertEqual(mobile, run(Path(folder)))
 
+    def test_repeated_octave_image_requires_weak_upper_harmonics(self):
+        from piano_focus import review_octaves, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        phase=2*np.pi*440*t
+        attacks=[.3,.8,1.3]
+        gate=sum((t>=s)&(t<s+.12) for s in attacks)
+        notes=[note_event(p,s,s+.12,.91) for s in attacks for p in [69,81]]
+        wave=gate*(np.sin(phase)+.8*np.sin(2*phase)+.32*np.sin(5*phase))
+        self.assertEqual([n['pitch'] for n in review_octaves(wave,notes)],[69]*3)
+        self.assertEqual(review_octaves(wave,notes[:4]),notes[:4])
+        self.assertEqual(review_octaves(wave+gate*.3*np.sin(6*phase),notes),notes)
+
+    def test_missing_fundamental_requires_odd_partials_and_context(self):
+        from piano_focus import masked_octaves, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        phase=2*np.pi*440*2**((40-69)/12)*t
+        gate=(t>=1.5)&(t<1.68)
+        pairs=[note_event(p,s,s+.12,.9) for s in [.2,.6,1.] for p in (40,52)]
+        notes=pairs+[note_event(52,1.5,1.67,.9)]
+        upper=gate*(np.sin(2*phase)+.4*np.sin(4*phase))
+        both=upper+gate*(.21*np.sin(3*phase)+.1*np.sin(5*phase))
+        self.assertEqual(list(masked_octaves(both,notes)),[(1.5,40,1.67)])
+        self.assertFalse(list(masked_octaves(upper,notes)))
+        self.assertFalse(list(masked_octaves(both,notes[2:])))
+        self.assertFalse(list(masked_octaves(both,notes+[note_event(40,1.5,1.67,.9)])))
+
     def test_sparse_audio_frames_match_dense_view(self):
         from notes import audio_windows
         for x in (np.arange(121), np.arange(244)[::2], np.arange(113)[::-1]):

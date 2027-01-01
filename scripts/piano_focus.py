@@ -708,7 +708,12 @@ def review_octaves(y,notes):
         rise=(sound-parts[:2].mean(0))/(sound.max()+1e-6)
         # Tones with strong separate upper harmonics are not simple images.
         if rise[0,0]<.27 or rise[1,0]<.48 or rise[1,3]>.055:continue
-        if doubled and rise[1,1]<.19 and rise[0,2]>.07:
+        # A recurring doubled octave with a strong fifth partial of the
+        # lower key and no independent upper partials is a single voice.
+        if (doubled and rise[0,0]>=.48 and rise[0,4]>=.15 and
+                max(rise[1,2:])<=.045 and rise[1,1]<=.25):
+            action='image'
+        elif doubled and rise[1,1]<.19 and rise[0,2]>.07:
             action='overtone'
         elif p>=72 and rise[1,2]<.035 and rise[0,0]>.30:
             action='line'
@@ -734,7 +739,7 @@ def review_octaves(y,notes):
                     fixed=note_event(p-12,t,n['endTime'],n['confidence'])
                     notes[i]=dict(fixed,id=n['id'],velocity=n['velocity'])
                     continue
-            elif not any(n['pitch']==p-24 for n in near):continue
+            elif action=='overtone' and not any(n['pitch']==p-24 for n in near):continue
             removed.add(i)
     return sorted((n for i,n in enumerate(notes) if i not in removed),key=lambda n:(n['startTime'],n['pitch']))
 
@@ -896,12 +901,53 @@ def verify_motifs(y,notes):
 
 
 
+def masked_octaves(y,notes):
+    """Test missing fundamentals only inside repeated, independently confirmed octave pairs."""
+    low=[n for n in notes if 33<=n['pitch']<=56]
+    times=[n['startTime'] for n in low]
+    pairs=[]
+    for n in low:
+        t,p=n['startTime'],n['pitch']
+        if p>=45 and any(m['pitch']==p-12 for m in low[bisect_left(times,t-.05):bisect_left(times,t+.05)]):
+            pairs.append((t,p))
+    if len(pairs)<3:return
+    stamps=[s for s,_ in pairs]
+    window=np.hanning(4000).astype('f')
+    for n in low:
+        t,p=n['startTime'],n['pitch']
+        if p<45 or t<.1 or n['duration']<.08:continue
+        near=low[bisect_left(times,t-.4):bisect_left(times,t+.15)]
+        if any(abs(m['pitch']-(p-12))<=1 and m['endTime']>t-.06 for m in near):continue
+        context=pairs[bisect_left(stamps,t-3):bisect_left(stamps,t+3)]
+        if sum(abs(p-k)<=3 for _,k in context)<3 or not any(k==p for _,k in context):continue
+        f=440*2**((p-81)/12)*8192/SR
+        frames=t+np.array([-.09,-.055,-.025,0,.03,.06,.09])
+        pos=np.rint(frames*SR).astype(int)[:,None]+np.arange(-2000,2000)
+        spec=abs(rfft(y[pos.clip(0,len(y)-1)]*window,8192))
+        bins=np.rint(f*np.arange(1,8)).astype(int)
+        parts=spec[:,bins]
+        level=parts[3:,1].max()
+        if level<max(1e-4,.8*spec.max()):continue
+        rise=(parts[3:].max(0)-parts[:3].min(0))/level
+        if rise[1]<.55 or rise[2]<.08 or rise[3]<.2 or rise[4]<.03:continue
+        # Third and fifth harmonics need separate local peaks on several frames.
+        odd=spec[4:,bins[[2,4],None]+np.arange(-4,5)]
+        ratios=odd[:,:,4]/(np.maximum(odd[:,:,0],odd[:,:,8])+1e-6)
+        if np.any(np.median(ratios,axis=0)<1.25):continue
+        if np.any(np.median(abs(odd.argmax(2)-4),axis=0)>1):continue
+        yield t,p-12,n['endTime']
+
+
 def restore_registers(y,notes,raw):
     by_key={}
     for n in notes:
         by_key.setdefault(n['pitch'],[]).append(n)
     extra=[]
-    for t,p,stop in recurring_bass(y,notes,raw):
+    def candidates():
+        yield from recurring_bass(y,notes,raw)
+        yield from masked_octaves(y,sorted(notes+extra,key=lambda n:n['startTime']))
+
+    for t,p,stop in candidates():
         if stop-t<.05 or any(n['startTime']<stop+.012 and n['endTime']>t-.025
                              for n in by_key.get(p,())):continue
         n=note_event(p,float(t),float(stop),.68)

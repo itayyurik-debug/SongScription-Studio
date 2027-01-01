@@ -148,6 +148,17 @@ export function staffSelector(notes:Note[]){
     const time=sorted[i].startTime;
     while(j<sorted.length && sorted[j].startTime-time<.04)j++;
     const group=sorted.slice(i,j).sort((a,b)=>a.pitch-b.pitch);
+    // An isolated dip in a rapid treble line should not switch staves
+    // just because the previous left-hand position is cheaper to reuse.
+    let soloTreble=false;
+    if(group.length===1 && !group[0].part && group[0].pitch>=60 && group[0].pitch<=66){
+      let a=i,b=j;
+      while(a>0 && sorted[a-1].startTime>=time-.8)a--;
+      while(b<sorted.length && sorted[b].startTime<=time+.8)b++;
+      const phrase=sorted.slice(a,b);
+      soloTreble=phrase.length>=8 && phrase.every((n,index)=>
+        !n.part && n.pitch>=60 && (index===0 || n.startTime-phrase[index-1].startTime>=.045));
+    }
     const options=new Map<string,Path>();
     const reset=time-last>1.2;
     for(let k=0;k<=group.length;k++){
@@ -157,6 +168,7 @@ export function staffSelector(notes:Note[]){
         if(n.part || p<52 || p>66){
           if(high!==trebleStaff(n))penalty+=100;
         }
+        if(soloTreble && !high)penalty+=8;
         penalty+=Math.max(0,high?59-p:p-60)*.48;
         penalty+=Math.max(0,p-group[high?k:0].pitch-12)*2;
       }
