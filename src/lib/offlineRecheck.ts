@@ -19,12 +19,12 @@ function analyzer(samples:Float32Array, width:number, size:number){
       magnitude[j]=Math.sqrt(fft.re[j]**2+fft.im[j]**2);
       peak=Math.max(peak,magnitude[j]);
     }
-    function centered(key:number,harmonic:number,relative=0){
+    function centered(key:number,harmonic:number,relative=0,binMargin=0){
       const target=midiToFreq(key)*harmonic*size/sr;
       const bin=Math.round(target);
       let best=bin;
       for(let i=bin-6;i<=bin+6;i++)if(magnitude[i]>magnitude[best])best=i;
-      return Math.abs(target-best)<(relative?relative*target:1.6);
+      return Math.abs(target-best)<(relative?relative*target:1.6)+binMargin;
     }
     return {peak,centered,at:(key:number,harmonic:number)=>magnitude[Math.round(midiToFreq(key)*harmonic*size/sr)]};
   };
@@ -379,7 +379,7 @@ export function reviewOctaves(samples:Float32Array, notes:Note[]){
       const near=result.filter(m=>Math.abs(m.startTime-t)<1.5);
       if(line){
         const keys=near.map(m=>m.pitch).filter(k=>k>=p-18 && k<=p+5);
-        if(keys.length<13 || keys.filter(k=>k===p-12).length<2 || median(keys)>p-6 ||
+        if(keys.length<13 || keys.filter(k=>k===p-12).length<2 || median(keys)>p-(doubled?5:6) ||
            keys.filter(k=>k>p-3).length>.23*keys.length)continue;
         if(!doubled){
           if(near.some(m=>m.pitch===p-12 && m.startTime<n.endTime && m.endTime>t))continue;
@@ -412,7 +412,7 @@ function checkRenewedBass(samples:Float32Array, notes:Note[],raw:Note[],insert:I
       same.some(m=>m.pitch===p && Math.abs(t-m.startTime)<.75);
     if(present && !run)continue;
     const frames=[-.085,-.05,-.025,.01,.035,.06,.085].map(dt=>spectrum(t+dt));
-    if(!frames.slice(4).every(f=>f.centered(p,1,.028)))continue;
+    if(!frames.slice(4).every(f=>f.centered(p,1,.028,.5)))continue;
     const peak=(h:number)=>Math.max(...frames.slice(3).map(f=>f.at(p-12,h)));
     const rise=(h:number)=>(peak(h)-Math.min(...frames.slice(0,3).map(f=>f.at(p-12,h))))/(peak(2)+1e-5);
     if(peak(2)<.45*Math.max(...frames.map(f=>f.peak)) || rise(2)<.7)continue;
@@ -511,6 +511,134 @@ function recoverRunningVoice(samples:Float32Array,notes:Note[],insert:Insert){
   }
 }
 
+type Candidate={votes:number,t:number,p:number,duration:number};
+
+function lowerBound(times:number[],t:number){
+  let lo=0,hi=times.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(times[mid]<t)lo=mid+1;
+    else hi=mid;
+  }
+  return lo;
+}
+
+// Let other attacks in a phrase vote on the time of a possible repeat.
+// Only the original detections vote, so additions can't propagate.
+function* motifCandidates(notes:Note[],times:number[]):Generator<Candidate>{
+  const keys=Array.from({length:128},()=>[] as number[]);
+  const bass:number[]=[];
+  for(const n of notes){
+    keys[n.pitch].push(n.startTime);
+    if(n.pitch<60)bass.push(n.startTime);
+  }
+  if(bass.length<3)return;
+  for(const [i,n] of notes.entries()){
+    const p=n.pitch,t=times[i],line=keys[p];
+    if(!((p>=36 && p<=53) || (p>=60 && p<=88)))continue;
+    if(lowerBound(line,t+2.8)-lowerBound(line,t-2.8)<2)continue;
+    const a=lowerBound(times,t-1.15),b=lowerBound(times,t+1.15);
+    if(b-a<12)continue;
+    const past:number[]=[],future:number[]=[];
+    for(let j=a;j<b;j++){
+      if(i===j)continue;
+      const other=keys[notes[j].pitch],start=times[j];
+      for(let k=lowerBound(other,start-5.4);k<other.length && other[k]<start+5.4;k++){
+        const lag=other[k]-start;
+        if(lag<-.72)past.push(lag);
+        else if(lag>.72)future.push(lag);
+      }
+    }
+    for(const lags of [past,future]){
+      if(lags.length<11)continue;
+      lags.sort((x,y)=>x-y);
+      let votes=0,center=0;
+      for(const lag of lags){
+        const count=lowerBound(lags,lag+.042)-lowerBound(lags,lag-.042);
+        if(count>votes){votes=count;center=lag;}
+      }
+      if(votes<Math.max(11,.39*(b-a)))continue;
+      const cluster=lags.filter(x=>Math.abs(x-center)<=.042);
+      const s=t+median(cluster);
+      if(s<.08 || s>=times[times.length-1]-.05)continue;
+      if(lowerBound(line,s-.078)!==lowerBound(line,s+.078))continue;
+      if(lowerBound(bass,s+1.6)-lowerBound(bass,s-1.6)<3)continue;
+      yield {t:s,p,votes:cluster.length,duration:n.duration};
+    }
+  }
+}
+
+function alternatingBass(notes:Note[],fft:ReturnType<typeof analyzer>){
+  const low=notes.filter(n=>n.pitch>=33 && n.pitch<60);
+  const candidates:Candidate[]=[];
+  for(let i=0;i+1<low.length;i++){
+    const n=low[i],m=low[i+1],p=n.pitch+12,gap=m.startTime-n.startTime;
+    if(p>58 || gap<.35 || gap>.84 || Math.abs(n.pitch-m.pitch)>5)continue;
+    const t=n.startTime+.5*gap;
+    const near=low.slice(Math.max(0,i-10),i+11);
+    if(near.filter(k=>k.pitch===p-12 && Math.abs(k.startTime-t)<5).length<2)continue;
+    if(near.filter((k,j)=>j && Math.abs(k.startTime-near[j-1].startTime-gap)<.05).length<3)continue;
+    if(near.some(k=>k.pitch===p && k.startTime<t && k.endTime>t-.05))continue;
+    const frames=[-.09,-.05,-.025,0,.03,.06,.09].map(dt=>fft(t+dt));
+    const peak=(key:number,h:number)=>Math.max(...frames.slice(3).map(f=>f.at(key,h)));
+    const level=peak(p,1);
+    if(level<Math.max(1e-4,1.15*Math.max(peak(p-1,1),peak(p+1,1))))continue;
+    const rise=[1,2,3,4,5].map(h=>(peak(p,h)-Math.min(...frames.slice(0,3).map(f=>f.at(p,h))))/(level+1e-6));
+    if(rise[0]<.4 || Math.max(rise[1],rise[2])<.06 || Math.max(...rise.slice(1))>1.2)continue;
+    candidates.push({votes:0,t,p,duration:Math.min(.24,.4*gap)});
+  }
+  return candidates;
+}
+
+export function verifyMotifs(samples:Float32Array,notes:Note[]){
+  const times=notes.map(n=>n.startTime);
+  const bass=analyzer(samples,3200,4096),treble=analyzer(samples,1500,4096);
+  const candidates=alternatingBass(notes,bass);
+  for(const candidate of motifCandidates(notes,times)){
+    const {t,p}=candidate;
+    const near=notes.slice(lowerBound(times,t-1.3),lowerBound(times,t+.11));
+    if(near.some(n=>Math.abs(n.pitch-p)===1 && n.startTime<t+.05 && n.endTime>t))continue;
+    if(near.some(n=>Math.abs(n.startTime-t)<.075 && [12,19].includes(Math.abs(n.pitch-p))))continue;
+    if(p>=60 && near.filter(n=>Math.abs(n.startTime-t)<.045 && n.pitch>=60).length===1)continue;
+    if(near.some(n=>n.pitch===p && n.endTime>t-.015 && t-n.startTime<.17))continue;
+    const fft=p<60?bass:treble;
+    const [a,b,c,d,e,f,g]=[-.085,-.055,-.03,0,.025,.05,.075].map(dt=>fft(t+dt));
+    const level=(key:number,h:number)=>(d.at(key,h)+e.at(key,h)+f.at(key,h)+g.at(key,h))/4;
+    const peak=level(p,1),before=Math.min(a.at(p,1),b.at(p,1),c.at(p,1));
+    const contrast=p<60?1.25:1.35;
+    if(peak<Math.max(1e-4,1.55*before,contrast*Math.max(level(p-1,1),level(p+1,1))))continue;
+    if(Math.max(d.at(p,1),e.at(p,1))<peak*.52)continue;
+    if(level(p,2)<.06*peak || level(p,3)>.7*peak)continue;
+    if((a.at(p,1)+b.at(p,1))/2>1.25*peak)continue;
+    if(p<60 && d.at(p,1)>=.75*peak)candidate.t-=.02;
+    candidates.push(candidate);
+  }
+  if(!candidates.length)return notes;
+  const result=notes.map(n=>({...n}));
+  const byKey=Array.from({length:128},()=>[] as Note[]);
+  for(const n of result)byKey[n.pitch].push(n);
+  candidates.sort((a,b)=>b.votes-a.votes || b.t-a.t || b.p-a.p || b.duration-a.duration);
+  for(const {t,p,duration,votes} of candidates){
+    const same=byKey[p];
+    if(same.some(n=>Math.abs(n.startTime-t)<.078))continue;
+    if(result.slice(notes.length).some(n=>Math.abs(n.pitch-p)<=1 && Math.abs(n.startTime-t)<.06))continue;
+    let end=Math.min(t+Math.min(duration,p<60 ? .22 : .12),samples.length/sr);
+    for(const n of same)if(n.startTime>t)end=Math.min(end,n.startTime);
+    if(end-t<.05)continue;
+    const held=same.find(n=>n.startTime<t && t<n.endTime);
+    if(held){
+      if(t-held.startTime<.17)continue;
+      held.endTime=t;
+      held.duration=t-held.startTime;
+    }
+    const n={id:(votes?'motif-':'alternating-')+result.length,pitch:p,startTime:t,endTime:end,
+      duration:end-t,frequency:midiToFreq(p),name:midiToNoteName(p),confidence:.66,velocity:p<60 ? .53 : .6};
+    same.push(n);
+    result.push(n);
+  }
+  return result.sort((a,b)=>a.startTime-b.startTime || a.pitch-b.pitch);
+}
+
 export function recheckParts(samples:Float32Array, notes:Note[], raw:Note[]=[]){
   const byKey=Array.from({length:128},()=>[] as Note[]);
   for(const n of notes)byKey[n.pitch].push(n);
@@ -552,5 +680,5 @@ export function recheckParts(samples:Float32Array, notes:Note[], raw:Note[]=[]){
   recoverRunningVoice(samples,checked,insert);
   const finished=[...checked,...added.slice(firstNew)].sort(byTime).map(n=>({...n}));
   sustainOctaves(samples,finished);
-  return finished;
+  return verifyMotifs(samples,finished);
 }

@@ -8,7 +8,7 @@ const bundle = buildSync({
 }).outputFiles[0].text;
 const module = {};
 new Function('module', bundle)(module);
-const {recheckParts, resolveClashes, reviewOctaves} = module.exports;
+const {recheckParts, resolveClashes, reviewOctaves, verifyMotifs} = module.exports;
 const sr = 22050;
 function note(pitch, startTime, duration, confidence = .9) {
   return {id: String(startTime), pitch, startTime, duration, confidence,
@@ -89,5 +89,28 @@ const both = recheckParts(tone(40,1,1.14,[.45,1,.25,.35]), paired, hit);
 assert.deepEqual(both.filter(n=>n.startTime===1).map(n=>n.pitch),[40,52]);
 const singleKey = recheckParts(tone(40,1,1.14,[0,1,0,.35]), paired, hit);
 assert.ok(!singleKey.some(n=>n.startTime===1 && n.pitch===40));
+{
+  const keys=[42,64,67,69,71,45,64,67,69,71,47,64,67,69,71,66];
+  const part=Array.from({length:48},(_,i)=>note(keys[i%16],i*.1,.09)).filter((_,i)=>i!==24);
+  const data=new Float32Array(5*sr);
+  assert.deepEqual(verifyMotifs(data,part),part);
+  const attack=tone(69,.4,.51,[1,.3]);
+  data.set(attack,2*sr);
+  const result=verifyMotifs(data,part);
+  assert.equal(result.length,part.length+1);
+  assert.ok(Math.abs(result[24].startTime-2.4)<1e-6);
+  assert.equal(result[24].pitch,69);
+  assert.deepEqual(verifyMotifs(data,result),result);
+  data.set(tone(69,.4,.51,[0,1]),2*sr);
+  assert.deepEqual(verifyMotifs(data,part),part);
+}
+{
+  const part=Array.from({length:5},(_,i)=>note(40+i%2,i*.4,.15));
+  assert.deepEqual(verifyMotifs(tone(52,0,2,[1,.3]),part),part);
+  const result=verifyMotifs(tone(52,1,1.14,[1,.3]),part);
+  assert.equal(result.length,6);
+  assert.equal(result[3].pitch,52);
+  assert.equal(result[3].startTime,1);
+}
 console.log('Offline piano tests passed.');
 

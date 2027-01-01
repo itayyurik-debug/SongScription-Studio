@@ -419,6 +419,7 @@ def piano_events(y, raw):
     result = restore_registers(y,result,raw)
     bass_releases(y,result)
     octave_releases(y,result)
+    result=verify_motifs(y,result)
     return shape_dynamics(resolve_clashes(y,result),energy)
 
 
@@ -725,7 +726,7 @@ def review_octaves(y,notes):
                 # Only move an isolated leap back into a fast, narrow run.
                 line=[n['pitch'] for n in near if p-18<=n['pitch']<=p+5]
                 if len(line)<13 or line.count(p-12)<2:continue
-                if np.median(line)>p-6 or sum(k>p-3 for k in line)>.23*len(line):continue
+                if np.median(line)>p-(5 if doubled else 6) or sum(k>p-3 for k in line)>.23*len(line):continue
                 if not doubled:
                     if any(n['pitch']==p-12 and n['startTime']<notes[i]['endTime'] and
                           n['endTime']>t for n in near):continue
@@ -774,13 +775,125 @@ def recurring_bass(y,notes,raw):
         rise=(peak-v[:3].min(0))/(peak[1]+1e-5)
         band=round(f)
         offsets=spec[4:,band-4:band+5].argmax(1)-4
-        if max(abs(offsets+band-f))>.028*f or peak[1]<.45*spec.max() or rise[1]<.7:continue
+        # The true peak may be half an FFT bin away from its sampled bin.
+        if max(abs(offsets+band-f))>.028*f+.5 or peak[1]<.45*spec.max() or rise[1]<.7:continue
         if any(.06<t-s<.29 for s in recent):continue
         if not present and rise[3]>.1 and (rise[2]>.12 or rise[5]>.1 or in_run):
             yield t,p,n['endTime']
         if not in_run or rise[3]<.2:continue
         if (rise[0]>.1 and rise[2]>.16) or (rise[0]>.35 and rise[3]>.22 and any(k==p for s,k in same)):
             yield t,p-12,n['endTime']
+
+
+def motif_candidates(notes):
+    """Vote on local repeat delays without using the key being tested as its own anchor."""
+    times=np.array([n['startTime'] for n in notes])
+    pitches=np.array([n['pitch'] for n in notes])
+    by_key={p:times[pitches==p] for p in set(pitches)}
+    bass=times[pitches<60]
+    for i in range(len(notes)):
+        t,p=times[i],int(pitches[i])
+        if not (36<=p<=53 or 60<=p<=88):continue
+        a,b=times.searchsorted([t-1.15,t+1.15])
+        if b-a<12:continue
+        diffs=[]
+        for j in range(a,b):
+            if j==i:continue
+            line=by_key[pitches[j]]
+            lo,hi=line.searchsorted([times[j]-5.4,times[j]+5.4])
+            diffs.extend(line[lo:hi]-times[j])
+        shifts=np.array(diffs)
+        shifts=shifts[abs(shifts)>.72]
+        if not len(shifts):continue
+        for sign in [-1,1]:
+            ds=shifts[shifts*sign>0]
+            if len(ds)<11:continue
+            ds.sort()
+            votes=ds.searchsorted(ds+.042)-ds.searchsorted(ds-.042)
+            k=votes.argmax()
+            if votes[k]<max(11,.39*(b-a)):continue
+            same=ds[abs(ds-ds[k])<=.042]
+            lag=np.median(same)
+            s=t+lag
+            if s<.08 or s>=times[-1]-.05:continue
+            if bisect_left(by_key[p],s-.078)!=bisect_left(by_key[p],s+.078):continue
+            if bisect_left(by_key[p],t+2.8)-bisect_left(by_key[p],t-2.8)<2:continue
+            if bisect_left(bass,s+1.6)-bisect_left(bass,s-1.6)<3:continue
+            yield s,p,len(same),notes[i]['duration']
+
+
+def alternating_bass(y,notes):
+    """Check for an octave response halfway between recurring low attacks."""
+    low=[n for n in notes if 33<=n['pitch']<60]
+    for i,(n,m) in enumerate(zip(low,low[1:])):
+        p=n['pitch']+12
+        gap=m['startTime']-n['startTime']
+        if not 45<=p<=58 or not .35<=gap<=.84 or abs(n['pitch']-m['pitch'])>5:continue
+        t=n['startTime']+.5*gap
+        near=low[max(0,i-10):i+11]
+        if sum(v['pitch']==p-12 and abs(v['startTime']-t)<5 for v in near)<2:continue
+        if sum(abs(w['startTime']-v['startTime']-gap)<.05 for v,w in zip(near,near[1:]))<3:continue
+        parts=tone_map(y,t+np.array([-.09,-.05,-.025,0,.03,.06,.09]),np.arange(p-1,p+2),3200)
+        peak=parts[3:].max(0)
+        level=peak[1,0]
+        rise=(peak[1]-parts[:3,1].min(0))/(level+1e-6)
+        if level<max(1e-4,1.15*max(peak[0,0],peak[2,0])):continue
+        if rise[0]<.4 or max(rise[1:3])<.06 or max(rise[1:])>1.2:continue
+        if any(k['pitch']==p and k['endTime']>t-.05 for k in near if k['startTime']<t):continue
+        yield 0,t,p,min(.24,gap*.4)
+
+
+def verify_motifs(y,notes):
+    """Let a repeat suggest a time, then require a local attack and harmonic support."""
+    times=[n['startTime'] for n in notes]
+    candidates=list(alternating_bass(y,notes))
+    for t,p,votes,duration in motif_candidates(notes):
+        left=bisect_left(times,t-1.3)
+        right=bisect_left(times,t+.11)
+        nearby=notes[left:right]
+        if any(abs(n['pitch']-p)==1 and n['startTime']<t+.05 and n['endTime']>t for n in nearby):continue
+        if any(abs(n['startTime']-t)<.075 and abs(n['pitch']-p) in (12,19) for n in nearby):continue
+        if p>=60 and sum(abs(n['startTime']-t)<.045 and n['pitch']>=60 for n in nearby)==1:continue
+        held=next((n for n in reversed(nearby) if n['pitch']==p and n['endTime']>t-.015),None)
+        if held and t-held['startTime']<.17:continue
+        width=1500 if p>=60 else 3200
+        power=tone_map(y,t+np.array([-.085,-.055,-.03,.0,.025,.05,.075]),np.arange(p-1,p+2),width)
+        body=power[3:].mean(0)
+        peak=body[1,0]
+        before=power[:3,1,0].min()
+        contrast=1.25 if p<60 else 1.35
+        if peak<max(1e-4,1.55*before,contrast*max(body[0,0],body[2,0])):continue
+        if power[3:5,1,0].max()<peak*.52:continue
+        if body[1,1]<.06*peak or body[1,2]>.7*peak:continue
+        if power[:2,1,0].mean()>1.25*peak:continue
+        # Compensate for the longer bass window when the rise precedes the anchor.
+        if p<60 and power[3,1,0]>=.75*peak:t-=.02
+        candidates.append((votes,float(t),p,duration))
+    if not candidates:return notes
+    result=[]
+    by_key={}
+    for original in notes:
+        n=original.copy()
+        by_key.setdefault(n['pitch'],[]).append(n)
+        result.append(n)
+    for votes,t,p,duration in sorted(candidates,reverse=True):
+        same=by_key.setdefault(p,[])
+        if any(abs(n['startTime']-t)<.078 for n in same):continue
+        if any(abs(n['pitch']-p)<=1 and abs(n['startTime']-t)<.06 for n in result[len(notes):]):continue
+        end=min(t+min(duration,.22 if p<60 else .12),len(y)/SR,
+                min((n['startTime'] for n in same if n['startTime']>t),default=np.inf))
+        if end-t<.05:continue
+        held=next((n for n in same if n['startTime']<t<n['endTime']),None)
+        if held:
+            if t-held['startTime']<.17:continue
+            held['endTime']=t
+            held['duration']=t-held['startTime']
+        n=note_event(p,t,end,.66)
+        n.update(id=('motif-' if votes else 'alternating-')+str(len(result)),velocity=.53 if p<60 else .6)
+        same.append(n)
+        result.append(n)
+    return sorted(result,key=lambda n:(n['startTime'],n['pitch']))
+
 
 
 def restore_registers(y,notes,raw):

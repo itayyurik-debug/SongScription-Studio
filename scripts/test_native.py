@@ -252,6 +252,38 @@ class PianoTests(unittest.TestCase):
         self.assertNotIn(40,[p for _,p,_ in recurring_bass(high*gate,notes,raw)])
         self.assertFalse(list(recurring_bass(t*0,notes,raw)))
 
+    def test_repeat_only_recovers_a_local_attack(self):
+        from piano_focus import verify_motifs, SR
+        from notes import note_event
+        # Repeating timing fixture with a missing attack in the middle pass.
+        keys=[42,64,67,69,71,45,64,67,69,71,47,64,67,69,71,66]
+        notes=[note_event(keys[i%16],i*.1,i*.1+.09,.9) for i in range(48) if i!=24]
+        silent=np.zeros(5*SR)
+        self.assertEqual(verify_motifs(silent,notes),notes)
+        x=np.arange(len(silent))/SR
+        phase=2*np.pi*440*x
+        tone=((x>=2.4)&(x<2.51))*(np.sin(phase)+.3*np.sin(2*phase))
+        result=verify_motifs(tone,notes)
+        self.assertEqual(len(result),len(notes)+1)
+        self.assertAlmostEqual(result[24]['startTime'],2.4)
+        self.assertEqual(result[24]['pitch'],69)
+        self.assertEqual(verify_motifs(tone,result),result)
+        self.assertEqual(verify_motifs(tone,notes[:20]),notes[:20])
+        self.assertEqual(verify_motifs(((x>=2.4)&(x<2.51))*np.sin(2*phase),notes),notes)
+
+    def test_alternating_bass_needs_an_independent_rise(self):
+        from piano_focus import verify_motifs, SR
+        from notes import note_event
+        notes=[note_event(40+i%2,i*.4,i*.4+.15,.9) for i in range(5)]
+        x=np.arange(2*SR)/SR
+        phase=2*np.pi*440*2**((52-69)/12)*x
+        tone=np.sin(phase)+.3*np.sin(2*phase)
+        self.assertEqual(verify_motifs(tone,notes),notes)
+        result=verify_motifs(((x>=1)&(x<1.14))*tone,notes)
+        self.assertEqual(len(result),6)
+        self.assertEqual(result[3]['pitch'],52)
+        self.assertAlmostEqual(result[3]['startTime'],1)
+
     def test_regular_run_requires_audio_evidence(self):
         from piano_focus import recover_runs
         from notes import note_event
