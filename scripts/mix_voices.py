@@ -3,7 +3,7 @@ import numpy as np
 from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import find_peaks
-from notes import SR, note_event
+from notes import audio_windows, SR, note_event
 
 HOP = 441
 STEP = HOP / SR
@@ -14,7 +14,7 @@ def salience(y, low, high, bass):
     freq = 440*2**((keys-69)/12)
     width = 4096 if bass else 2048
     size = width*2
-    frames = np.lib.stride_tricks.sliding_window_view(np.pad(y,width//2),width)[::HOP]
+    frames = audio_windows(np.pad(y,width//2),width, HOP)
     window = np.hanning(width).astype('f')
     idx = np.rint(freq[:,None]*np.arange(1,7)*size/SR).astype(int)
     strength=[]

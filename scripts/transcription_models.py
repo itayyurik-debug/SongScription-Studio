@@ -8,7 +8,7 @@ import sys
 import numpy as np
 from scipy.signal import find_peaks
 
-from notes import SR, extract_notes, note_event
+from notes import audio_windows, SR, extract_notes, note_event
 from piano_transcription import from_piano, piano_weights
 
 DEMUCS_FILE = "5c90dfd2-34c22ccb.th"
@@ -111,7 +111,7 @@ def detect_drum_hits(y, progress):
     """Map low, mid and bright attacks in an isolated kit to MIDI drum hits."""
     progress(52, "Detecting drum attacks")
     size, hop = 1024, 220
-    frames = np.lib.stride_tricks.sliding_window_view(np.pad(y, size // 2), size)[::hop]
+    frames = audio_windows(np.pad(y, size // 2), size, hop)
     bins = np.fft.rfftfreq(size, 1 / SR)
     masks = [(bins >= 30) & (bins < 165), (bins >= 165) & (bins < 2400), bins >= 4000]
     energies = []

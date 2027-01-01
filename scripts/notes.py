@@ -12,6 +12,16 @@ SR = 22050
 HOP = 256
 
 
+def audio_windows(samples, width, hop):
+    """Create only the requested frames. A stride-one view can exceed wasm32 limits."""
+    if samples.ndim != 1 or not 0 < width <= len(samples) or hop < 1:
+        raise ValueError("Invalid audio frame dimensions")
+    count = 1 + (len(samples) - width) // hop
+    stride = samples.strides[0]
+    return np.lib.stride_tricks.as_strided(samples, shape=(count, width),
+        strides=(hop*stride, stride), writeable=False)
+
+
 def activations(y, progress):
     # The Basic Pitch ICASSP 2022 model is distributed with the Python package.
     # Use its ONNX graph without importing the training/evaluation dependencies.
@@ -82,7 +92,7 @@ def refine_releases(y, activations, notes):
     size, batch = 2048, 256
     seconds_per_frame = HOP / SR
     padded = np.pad(y, size // 2)
-    windows = np.lib.stride_tricks.sliding_window_view(padded, size)[::HOP]
+    windows = audio_windows(padded, size, HOP)
     window = np.hanning(size).astype(np.float32)
     fundamentals = 440 * 2 ** ((np.arange(21, 109) - 69) / 12)
     positions = np.minimum(fundamentals[:, None] * np.arange(1, 5) * size / SR, size // 2 - 1)

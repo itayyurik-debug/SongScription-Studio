@@ -6,7 +6,7 @@ import numpy as np
 from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
 from scipy.signal import find_peaks
-from notes import SR, note_event
+from notes import audio_windows, SR, note_event
 
 HOP = 441
 STEP = HOP / SR
@@ -33,7 +33,7 @@ def calibrate():
 
 
 def percussion(y,instrument):
-    frames=np.lib.stride_tricks.sliding_window_view(np.pad(y,512),1024)[::HOP]
+    frames=audio_windows(np.pad(y,512),1024, HOP)
     x=np.abs(rfft(frames*np.hanning(1024).astype('f'),axis=1))
     flux=np.maximum(0,np.diff(np.sqrt(x),axis=0,prepend=0))
     hits=[]
@@ -75,7 +75,7 @@ def track(y, instrument, profile, progress):
     target = np.sqrt(target)
     target /= np.maximum(1e-6,np.linalg.norm(target,axis=1,keepdims=True))
     width = 3072 if low<44 else 2048
-    frames = np.lib.stride_tricks.sliding_window_view(np.pad(y,width//2),width)[::HOP]
+    frames = audio_windows(np.pad(y,width//2),width, HOP)
     window = np.hanning(width).astype('f')
     likelihood = []
     for start in range(0,len(frames),192):

@@ -1,5 +1,11 @@
 # SongScription Studio for Android
 
+## Version 1.11
+
+The APK runs the same local analysis entry point as the Windows installer, `scripts/transcribe_ai.py::analyze_pcm`. Exact uses the Studio piano detector and both hand checks for piano, or the ensemble tracker for other instruments. Arrangement and Chords use the desktop timing, harmony and form code. Both platforms use `waveFile` to prepare the audio. Device audio decoders and floating-point libraries can still produce different results.
+
+The build downloads a pinned Pyodide 0.27.7 runtime, NumPy, SciPy and OpenBLAS into a local build cache and verifies each file before packaging. Source and license are available at [Pyodide 0.27.7](https://github.com/pyodide/pyodide/tree/0.27.7). The app uses only packaged files during analysis. Keep the app open during processing. A long song may take several minutes and requires more memory than a short excerpt. The Android worker skips the desktop disk cache and releases its memory at the end of each job. Cloud services and optional desktop engines are excluded.
+
 ## Version 1.5
 
 Offline Exact piano checks for missing notes above a bass part and tests lower octaves against the recording. The short bass release refinement is available on Windows only. The offline Android worker uses a different initial detector, so desktop accuracy figures do not apply.

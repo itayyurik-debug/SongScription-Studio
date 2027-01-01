@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import resample_poly, find_peaks
 from scipy.ndimage import median_filter, maximum_filter1d
-from notes import note_event, refine_releases
+from notes import audio_windows, note_event, refine_releases
 
 RATE, HOP = 22050, 256
 DT = HOP / RATE
@@ -29,7 +29,7 @@ def cqt(audio):
             kernel = (window/window.sum(axis=1,keepdims=True) *
                       np.exp(-2j*np.pi*freq[:,None]*sample)).astype(np.complex64)
             padded = np.pad(signal,(half,half+HOP//factor))
-            frames = np.lib.stride_tricks.sliding_window_view(padded,2*half+1)[::HOP//factor]
+            frames = audio_windows(padded,2*half+1, HOP//factor)
             batch = np.ascontiguousarray(frames[:count],dtype=np.complex64)
             out[:,scale,36*octave:36*(octave+1)] = batch @ kernel.T
     return out

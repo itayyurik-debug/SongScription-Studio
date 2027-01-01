@@ -5,7 +5,7 @@ import numpy as np
 from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import find_peaks
-from notes import SR, note_event
+from notes import audio_windows, SR, note_event
 from verify_piano import recover_attacks
 
 HOP = 441
@@ -20,7 +20,7 @@ def spectrum(y):
     # Track peaks separately from broadband drum hits. A short window preserves
     # the hammer attack while zero padding interpolates between semitones.
     width = 2048
-    windows = np.lib.stride_tricks.sliding_window_view(np.pad(y,width//2),width)[::HOP]
+    windows = audio_windows(np.pad(y,width//2),width, HOP)
     hann = np.hanning(width).astype('f')
     keys = np.arange(21,109)
     hz = 440*2**((keys-69)/12)
@@ -1196,7 +1196,7 @@ def check_releases(y, events):
         stop = min(len(y),int(limit*SR)+width//2)
         if stop-start<width+9*hop:
             continue
-        frames=np.lib.stride_tricks.sliding_window_view(y[start:stop],width)[::hop]
+        frames=audio_windows(y[start:stop],width, hop)
         kernel=np.hanning(width)*np.exp(-2j*np.pi*hz*np.outer([1,2],np.arange(width))/SR)
         bins=np.einsum('ij,kj->ik',frames,kernel)
         amplitude=abs(bins)

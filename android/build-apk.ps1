@@ -51,7 +51,7 @@ $signed = Join-Path $build 'signed.apk'
 try {
     New-Item -ItemType Directory -Path $webAssets, $classDir, $dexDir -Force | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath $dist -Recurse -File) {
-        if ($file.Extension -eq '.map') {
+        if ($file.Extension -eq '.map' -or $file.DirectoryName -in @((Join-Path $dist 'offline'),(Join-Path $dist 'studio'))) {
             continue
         }
         $relative = $file.FullName.Substring($dist.Length + 1)
@@ -60,6 +60,7 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination $target
     }
 
+    & "$PSScriptRoot/package-engine.ps1" -WebAssets $webAssets
     Invoke-Checked 'javac.exe' @('--release', '8', '-classpath', $AndroidJar, '-d', $classDir, $activity)
     $classes = @(Get-ChildItem -LiteralPath $classDir -Recurse -Filter '*.class' |
         ForEach-Object { $_.FullName })

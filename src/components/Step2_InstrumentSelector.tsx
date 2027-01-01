@@ -176,7 +176,7 @@ export function Step2_InstrumentSelector({
         </div>
 
         <div className="mt-8 flex flex-wrap items-start justify-between gap-4">
-          {mode!=='exact'?<p className="muted text-sm">{mode==='arrangement'?'Full recording · Adapted for '+INSTRUMENTS.find(i=>i.id===currentInstrument)?.name:'Full recording · Chord chart'}</p>:isAndroidStudio ? <p className="muted text-sm">Basic Pitch analyzes the recording on this device.</p> : <div className="flex max-w-lg flex-col items-start gap-2">
+          {mode!=='exact'?<p className="muted text-sm">{mode==='arrangement'?'Full recording · Adapted for '+INSTRUMENTS.find(i=>i.id===currentInstrument)?.name:'Full recording · Chord chart'}</p>:isAndroidStudio ? <p className="muted text-sm">The desktop Studio engine runs locally on this device.</p> : <div className="flex max-w-lg flex-col items-start gap-2">
             <label htmlFor="transcription-engine" className="text-sm font-semibold">Transcription model</label>
             <select id="transcription-engine" aria-describedby="transcription-engine-help" value={engine}
               onChange={e => onEngineChange(e.target.value as TranscriptionEngine)}>

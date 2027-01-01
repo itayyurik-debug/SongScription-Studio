@@ -9,6 +9,35 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_android_and_desktop_use_the_same_local_analysis(self):
+        import json
+        from transcribe_ai import analyze_pcm, numpy_scalar
+        sr = 22050
+        x = np.arange(sr*4)/sr
+        y = (np.sin(2*np.pi*440*x)*np.exp(-4*(x % .5))).astype('f')[:,None]
+        settings = json.dumps(dict(instrument="acoustic-piano", engine="ensemble"))
+        with TemporaryDirectory() as folder:
+            def run(cache):
+                result = analyze_pcm(y, sr, "test.wav", "test", cache, "false", "exact",
+                                     '[{"at":0,"meter":"3/4"}]', settings, lambda *_: None)
+                return json.loads(json.dumps(result, default=numpy_scalar, allow_nan=False))
+            mobile = run(None)
+            self.assertIn('Studio Piano DSP', mobile['engine'])
+            self.assertTrue(mobile['notes'])
+            self.assertEqual(mobile['timeSignature']['label'], '3/4')
+            self.assertEqual(mobile, run(Path(folder)))
+            self.assertEqual(mobile, run(Path(folder)))
+
+    def test_sparse_audio_frames_match_dense_view(self):
+        from notes import audio_windows
+        for x in (np.arange(121), np.arange(244)[::2], np.arange(113)[::-1]):
+            actual = audio_windows(x, 17, 6)
+            np.testing.assert_array_equal(actual, np.lib.stride_tricks.sliding_window_view(x, 17)[::6])
+            self.assertFalse(actual.flags.writeable)
+        for width, hop in ((0, 2), (114, 2), (1, 0)):
+            with self.assertRaises(ValueError):
+                audio_windows(x, width, hop)
+
     def test_clean_native_piano_keeps_low_keys_and_performance_times(self):
         from piano_focus import piano_events
         from notes import note_event

@@ -120,7 +120,7 @@ export default function App(){
     if(isAndroidStudio){
       setBusy(true); setProgress({percent:0,currentStep:'Preparing the recording'});
       try {
-        const {transcribeOffline}=await import('./lib/offlineTranscription');
+        const {transcribeOffline}=await import('./lib/studioOffline');
         setSong(refineArrangement(await transcribeOffline(buffer,title,mode,band,timeline,
           (percent,currentStep)=>setProgress({percent,currentStep}),instrument),buffer));
         go(4);

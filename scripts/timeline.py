@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import correlate, find_peaks
-from notes import SR
+from notes import audio_windows, SR
 
 GROUPS = {"5/4":[3,2], "7/4":[4,3], "5/8":[3,2], "6/8":[3,3], "7/8":[2,2,3],
           "8/8":[3,3,2], "9/8":[3,3,3], "10/8":[3,3,2,2], "11/8":[3,3,3,2],
@@ -19,7 +19,7 @@ def signature(label, grouping=None):
 
 def attacks(y, include_flux=False):
     hop, size = 220, 1024
-    frames = np.lib.stride_tricks.sliding_window_view(np.pad(y, size//2), size)[::hop]
+    frames = audio_windows(np.pad(y, size//2), size, hop)
     prev = np.zeros(size//2+1)
     flux = []
     low_flux = []

@@ -12,14 +12,11 @@ if __name__ == "__main__":
     os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 
 import numpy as np
-import mido
 from timeline import timeline
-import soundfile as sf
 from scipy.ndimage import maximum_filter1d
 
 from arrange import arrange_notes, attack_groups, lead_notes, select_melody
-from klangio_transcription import MODELS as KLANGIO_MODELS, transcribe_piano
-from notes import NAMES, SR, extract_notes
+from notes import audio_windows, NAMES, SR, extract_notes
 from structure import segment
 from transcription_models import transcribe
 from piano_focus import needs_focus, piano_events, piano_line
@@ -33,7 +30,7 @@ def chromagram(y):
     pitches = np.rint(69 + 12 * np.log2(freqs[bins]/440)).astype(int)
     window = np.hanning(size)
     padded = np.pad(y, size//2)
-    frames = np.lib.stride_tricks.sliding_window_view(padded, size)[::hop]
+    frames = audio_windows(padded, size, hop)
     chroma = np.zeros((len(frames), 12))
     for offset in range(0, len(frames), 128):
         mag = np.abs(np.fft.rfft(frames[offset:offset+128] * window, axis=1))[:, bins]
@@ -212,6 +209,7 @@ def build_measures(y, notes, bars, harmony_notes=None):
 
 
 def save_midi(song, path):
+    import mido
     # Integrate time over tempo changes before placing any note events.
     midi = mido.MidiFile(ticks_per_beat=960)
     track = midi.add_track()
@@ -251,12 +249,13 @@ def save_midi(song, path):
     midi.save(path)
 
 
-def write_json(path, data):
-    def numpy_scalar(value):
-        if isinstance(value, np.generic):
-            return value.item()
-        raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+def numpy_scalar(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
+
+def write_json(path, data):
     pending = path.with_suffix(".part")
     pending.write_text(json.dumps(data, allow_nan=False, default=numpy_scalar,
                                   separators=(",", ":")), encoding="utf8")
@@ -365,7 +364,8 @@ def harmonic_audio(y):
     from scipy.ndimage import median_filter
     size=2048
     out=np.empty_like(y)
-    chunk=512*512
+    # Bound SciPy's internal stride-one STFT view on 32-bit WebAssembly.
+    chunk=512*128
     for start in range(0,len(y),chunk):
         a=max(0,start-8192)
         b=min(len(y),start+chunk+8192)
@@ -378,6 +378,98 @@ def harmonic_audio(y):
         length=min(chunk,len(y)-start)
         out[start:start+length]=signal[start-a:start-a+length]
     return out
+
+
+def analyze_pcm(original, sr, audio, job, dest, band, mode, options, settings, progress):
+    """Shared local analysis. Android passes decoded PCM without a disk cache."""
+    y = analysis_mix(original)
+    if sr != SR:
+        from scipy.signal import resample_poly
+        from math import gcd
+        factor = gcd(sr, SR)
+        y = resample_poly(y, SR // factor, sr // factor)
+    if len(y) < SR*.2 or np.max(np.abs(y)) < 1e-5 or not np.isfinite(y).all():
+        raise ValueError("Audio is silent or too short. Choose another recording.")
+    y /= np.max(np.abs(y))
+    progress(12, "Finding the beat")
+    bars, onsets = timeline(y, json.loads(options))
+    bpm, ts = bars[0]["bpm"], bars[0]["ts"]
+    model_settings = json.loads(settings)
+    if model_settings.get("engine", "auto") == "auto" and (band == "true" or mode != "exact"):
+        model_settings["instrument"] = ""
+    cloud = model_settings.get("engine") == "klangio"
+    target = model_settings.get("instrument","")
+    isolated = (model_settings.get("engine")=="ensemble" and mode=="exact" and band!="true"
+                and target not in ("","piano","acoustic-piano","upright-piano"))
+    mix = None
+    if isolated:
+        from ensemble import track
+        profile = model_settings.get("profile") or {}
+        notes = track(y,target,profile,progress)
+        engine = "Ensemble · "+profile.get("name",target)
+        warning = None if notes else "No clear part detected for this instrument."
+    elif cloud:
+        from klangio_transcription import MODELS as KLANGIO_MODELS, transcribe_piano
+        model = KLANGIO_MODELS.get(mode)
+        if band == "true" or model is None or model_settings.get("instrument") not in (
+                "acoustic-piano", "upright-piano"):
+            raise ValueError("Klangio requires Exact or Arrangement with Acoustic Grand Piano or Upright Piano.")
+        if model_settings.get("klangioModel", model) != model:
+            raise ValueError("The Klangio model does not match the transcription mode.")
+        notes, engine, warning = transcribe_piano(audio, len(original) / sr,
+                                                 model_settings.get("cloudConsent"), progress, model)
+    else:
+        pitched=harmonic_audio(y) if mode=="arrangement" else y
+        if dest is None:
+            notes, engine, warning = transcribe(original, sr, pitched, model_settings, progress)
+        else:
+            notes, engine, warning = local_notes(original, sr, pitched, model_settings, progress, dest)
+        if mode=="arrangement" and band!="true" and needs_focus(notes):
+            from mix_voices import arrange_mix
+            progress(68, "Following melody and bass independently")
+            voices = arrange_mix(pitched)
+            if any(n["part"]=="melody" for n in voices) and any(n["part"]=="accompaniment" for n in voices):
+                mix = voices
+            notes=[n for n in notes if n['pitch']>=32 and n['duration']>=.065]
+    focus = (mode=="exact" and band!="true" and not cloud and
+             model_settings.get("instrument") in ("piano","acoustic-piano","upright-piano") and
+             (model_settings.get("engine")=="ensemble" or
+              (engine=="Studio Piano DSP" and needs_focus(notes))))
+    if focus:
+        progress(68,"Checking piano attacks against the mix")
+        filtered = piano_events(y,notes)
+        notes = filtered
+        engine += " · Piano focus"
+        if not filtered:
+            warning = "No clear piano attacks detected."
+    progress(70, "Matching chords and measures")
+    harmony_notes = [] if isolated else notes
+    if engine.startswith(("Demucs", "MuScriptor")):
+        harmony_notes, _ = extract_notes(y, lambda *_: None)
+    if mix:
+        notes = mix
+    key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
+    if mode == "arrangement" and not cloud:
+        progress(80, "Arranging the melody and accompaniment")
+    if mix:
+        lead = [n for n in notes if n["part"]=="melody"]
+    else:
+        melody = piano_line(notes) if focus else None
+        if not melody:
+            melody = select_melody(attack_groups(notes))
+        lead = lead_notes(notes, melody, measures)
+        if not cloud:
+            notes = score_notes(notes, measures, mode, melody)
+    if mode != "exact":
+        measures, chords = trim_chart_tail(y, measures, chords, notes)
+    progress(88, "Finding repeated phrases")
+    sections = segment(measures, lead, audio=y)
+    song = dict(id=job, title=Path(audio).stem, mode=mode, bpm=bpm, key=key, scale=scale,
+                timeSignature=ts, duration=len(y)/SR, notes=notes, leadNotes=lead, chords=chords,
+                sections=sections, onsets=onsets, fullBand=band=="true", engine=engine)
+    if warning:
+        song["engineWarning"] = warning
+    return song
 
 
 def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', settings="{}"):
@@ -393,90 +485,9 @@ def main(audio, job, folder, band="false", mode="exact", options='[{"at":0}]', s
                 print(error, file=sys.stderr)
     try:
         progress(5, "Reading audio")
+        import soundfile as sf
         original, sr = sf.read(audio, dtype="float32", always_2d=True)
-        y = analysis_mix(original)
-        if sr != SR:
-            from scipy.signal import resample_poly
-            from math import gcd
-            factor = gcd(sr, SR)
-            y = resample_poly(y, SR // factor, sr // factor)
-        if len(y) < SR*.2 or np.max(np.abs(y)) < 1e-5 or not np.isfinite(y).all():
-            raise ValueError("Audio is silent or too short. Choose another recording.")
-        y /= np.max(np.abs(y))
-        progress(12, "Finding the beat")
-        bars, onsets = timeline(y, json.loads(options))
-        bpm, ts = bars[0]["bpm"], bars[0]["ts"]
-        model_settings = json.loads(settings)
-        if model_settings.get("engine", "auto") == "auto" and (band == "true" or mode != "exact"):
-            model_settings["instrument"] = ""
-        cloud = model_settings.get("engine") == "klangio"
-        target = model_settings.get("instrument","")
-        isolated = (model_settings.get("engine")=="ensemble" and mode=="exact" and band!="true"
-                    and target not in ("","piano","acoustic-piano","upright-piano"))
-        mix = None
-        if isolated:
-            from ensemble import track
-            profile = model_settings.get("profile") or {}
-            notes = track(y,target,profile,progress)
-            engine = "Ensemble · "+profile.get("name",target)
-            warning = None if notes else "No clear part detected for this instrument."
-        elif cloud:
-            model = KLANGIO_MODELS.get(mode)
-            if band == "true" or model is None or model_settings.get("instrument") not in (
-                    "acoustic-piano", "upright-piano"):
-                raise ValueError("Klangio requires Exact or Arrangement with Acoustic Grand Piano or Upright Piano.")
-            if model_settings.get("klangioModel", model) != model:
-                raise ValueError("The Klangio model does not match the transcription mode.")
-            notes, engine, warning = transcribe_piano(audio, len(original) / sr,
-                                                     model_settings.get("cloudConsent"), progress, model)
-        else:
-            pitched=harmonic_audio(y) if mode=="arrangement" else y
-            notes, engine, warning = local_notes(original, sr, pitched, model_settings, progress, dest)
-            if mode=="arrangement" and band!="true" and needs_focus(notes):
-                from mix_voices import arrange_mix
-                progress(68, "Following melody and bass independently")
-                voices = arrange_mix(pitched)
-                if any(n["part"]=="melody" for n in voices) and any(n["part"]=="accompaniment" for n in voices):
-                    mix = voices
-                notes=[n for n in notes if n['pitch']>=32 and n['duration']>=.065]
-        focus = (mode=="exact" and band!="true" and not cloud and
-                 model_settings.get("instrument") in ("piano","acoustic-piano","upright-piano") and
-                 (model_settings.get("engine")=="ensemble" or
-                  (engine=="Studio Piano DSP" and needs_focus(notes))))
-        if focus:
-            progress(68,"Checking piano attacks against the mix")
-            filtered = piano_events(y,notes)
-            notes = filtered
-            engine += " · Piano focus"
-            if not filtered:
-                warning = "No clear piano attacks detected."
-        progress(70, "Matching chords and measures")
-        harmony_notes = [] if isolated else notes
-        if engine.startswith(("Demucs", "MuScriptor")):
-            harmony_notes, _ = extract_notes(y, lambda *_: None)
-        if mix:
-            notes = mix
-        key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
-        if mode == "arrangement" and not cloud:
-            progress(80, "Arranging the melody and accompaniment")
-        if mix:
-            lead = [n for n in notes if n["part"]=="melody"]
-        else:
-            melody = piano_line(notes) if focus else None
-            if not melody:
-                melody = select_melody(attack_groups(notes))
-            lead = lead_notes(notes, melody, measures)
-            if not cloud:
-                notes = score_notes(notes, measures, mode, melody)
-        if mode != "exact":
-            measures, chords = trim_chart_tail(y, measures, chords, notes)
-        progress(88, "Finding repeated phrases")
-        sections = segment(measures, lead, audio=y)
-        song = dict(id=job, title=Path(audio).stem, mode=mode, bpm=bpm, key=key, scale=scale,
-                    timeSignature=ts, duration=len(y)/SR, notes=notes, leadNotes=lead, chords=chords,
-                    sections=sections, onsets=onsets, fullBand=band=="true", engine=engine)
-        if warning:
-            song["engineWarning"] = warning
+        song = analyze_pcm(original, sr, audio, job, dest, band, mode, options, settings, progress)
         save_midi(song, dest / f"{job}.mid")
         write_json(dest / f"{job}_analysis.json", song)
         progress(100, "Ready")

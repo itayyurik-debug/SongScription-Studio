@@ -270,7 +270,7 @@ def sound_similarity(measures, audio):
         signal = audio[round(bar["startTime"]*SR):round(bar["endTime"]*SR)]
         padded = np.pad(signal,(1024,1024))
         starts = np.linspace(0,len(signal),48,endpoint=False).astype(int)
-        samples = np.lib.stride_tricks.sliding_window_view(padded,2048)[starts]
+        samples = padded[starts[:,None] + np.arange(2048)]
         magnitude = abs(rfft(samples*window,axis=1))
         bands = np.add.reduceat(magnitude,edges,axis=1)[:,:-1]
         frames.append(np.log1p(bands.reshape(12,4,-1).mean(axis=1)))
