@@ -9,6 +9,39 @@ from transcribe_ai import local_notes
 
 
 class PianoTests(unittest.TestCase):
+    def test_quick_steps_release_only_when_the_old_key_fades(self):
+        from piano_focus import trim_run_tails, SR
+        from notes import note_event
+        notes=[note_event(p,.1+i*.12,.1+i*.12+.2,.9) for i,p in enumerate((64,67,69,70,72,75))]
+        t=np.arange(SR)/SR
+        first=np.sin(2*np.pi*440*t)*(t>=.34)
+        second=np.sin(2*np.pi*440*2**(1/12)*t)*(t>=.46)
+        for signal in (np.zeros_like(t),first+second):
+            self.assertEqual(trim_run_tails(signal,[v.copy() for v in notes]),notes)
+        result=trim_run_tails(first*(t<.46)+second,[v.copy() for v in notes])
+        self.assertAlmostEqual(result[2]['endTime'],.46)
+        self.assertAlmostEqual(result[2]['duration'],.12)
+        self.assertEqual(result[3:],notes[3:])
+
+    def test_repeated_chords_need_local_inner_attacks(self):
+        from piano_focus import verify_motifs, SR
+        from notes import note_event
+        t=np.arange(2*SR)/SR
+        phase=2*np.pi*440*t
+        burst=(t>=1.) & (t<1.12)
+        waveform=np.sin(phase)+.3*np.sin(2*phase)+.16*np.sin(3*phase)
+        notes=[note_event(p,s,s+.12,.9) for s in (.2,.6,1.,1.4)
+               for p in ((65,72) if s==1. else (65,69,72))]
+        self.assertEqual(verify_motifs(np.zeros_like(t),notes),notes)
+        self.assertEqual(verify_motifs(waveform,notes),notes)
+        self.assertEqual(verify_motifs(burst*np.sin(phase),notes),notes)
+        self.assertEqual(verify_motifs(burst*waveform,notes[:-3]),notes[:-3])
+        found=verify_motifs(burst*waveform,notes)
+        self.assertEqual([n['pitch'] for n in found if n['startTime']==1.],[65,69,72])
+        self.assertEqual(verify_motifs(burst*waveform,found),found)
+        adjacent=sorted(notes+[note_event(68,.95,1.08,.9)],key=lambda n:n['startTime'])
+        self.assertEqual(verify_motifs(burst*waveform,adjacent),adjacent)
+
     def test_android_and_desktop_use_the_same_local_analysis(self):
         import json
         from transcribe_ai import analyze_pcm, numpy_scalar

@@ -288,6 +288,38 @@ def resolve_clashes(y,notes):
     return [n for n in result if not n.get('discard')]
 
 
+def trim_run_tails(y,notes):
+    """Separate successive steps in a quick line when the new key takes over."""
+    line=[n for n in notes if 55<=n['pitch']<=92]
+    times=[n['startTime'] for n in line]
+    for i in range(1,len(line)):
+        a,b=line[i-1:i+1]
+        t=b['startTime']
+        gap=t-a['startTime']
+        if abs(a['pitch']-b['pitch'])!=1 or not .065<=gap<=.21:continue
+        if not .025<a['endTime']-t<=.16 or a['duration']>.33:continue
+        if i>1 and a['startTime']-times[i-2]<.045:continue
+        if i+1<len(line) and times[i+1]-t<.06:continue
+        # A chord or a sustained competing voice is not a legato passage.
+        recent=line[bisect_left(times,t-.65):bisect_left(times,t+.65)]
+        if len(recent)<5 or sum(v['startTime']-u['startTime']<.045 for u,v in zip(recent,recent[1:]))>1:continue
+        if any(v is not a and v is not b and v['startTime']<t and v['endTime']>t+.025
+               and abs(v['pitch']-a['pitch'])<=6 for v in recent):continue
+        # Use higher partials to tell closely spaced fundamentals apart.
+        at=np.array([a['startTime']+.025,a['startTime']+.05,t+.035,t+.055])
+        levels=tone_map(y,at,np.array([a['pitch'],b['pitch']]),1500)
+        before,after=levels[:2].mean(0),levels[2:].mean(0)
+        prior=before[0].sum()
+        next_level=after[1].sum()
+        if min(prior,next_level)<1e-4:continue
+        if after[0].sum()>.82*prior or after[0].sum()>.88*next_level:continue
+        if before[1].sum()>.86*next_level:continue
+        if before[0,1:].sum()>.12*prior and after[0,1:].sum()>.85*before[0,1:].sum():continue
+        a['endTime']=t
+        a['duration']=gap
+    return notes
+
+
 def shape_dynamics(notes,energy):
     """Use relative attack strength instead of clipping loud keys to one velocity."""
     if not notes or not len(energy):return notes
@@ -420,7 +452,7 @@ def piano_events(y, raw):
     bass_releases(y,result)
     octave_releases(y,result)
     result=verify_motifs(y,result)
-    return shape_dynamics(resolve_clashes(y,result),energy)
+    return shape_dynamics(trim_run_tails(y,resolve_clashes(y,result)),energy)
 
 
 def bass_releases(y, notes):
@@ -848,10 +880,50 @@ def alternating_bass(y,notes):
         yield 0,t,p,min(.24,gap*.4)
 
 
+def voicing_candidates(y,notes):
+    """Use a recurring voicing as a hypothesis and check each new hammer locally."""
+    upper=[n for n in notes if 55<=n['pitch']<=95]
+    times=[n['startTime'] for n in upper]
+    stacks=[]
+    for n in upper:
+        t,q=n['startTime'],n['pitch']
+        if q<64 or n['duration']>.32:continue
+        attack=upper[bisect_left(times,t-.046):bisect_left(times,t+.046)]
+        if not any(q<v['pitch']<=q+5 for v in attack):
+            stacks.append((t,q,{v['pitch'] for v in attack if q-10<=v['pitch']<=q},n['duration']))
+    stamps=[s for s,_,_,_ in stacks]
+    window=np.hanning(1440)
+    for t,q,keys,duration in stacks:
+        if len(keys)>2:continue
+        local=stacks[bisect_left(stamps,t-1.6):bisect_left(stamps,t+1.6)]
+        nearby=[(abs(s-t),ks) for s,k,ks,_ in local if k==q and abs(s-t)>.14]
+        if len(nearby)<3:continue
+        chords=[(lag,ks) for lag,ks in nearby if len(ks)==3 and keys.issubset(ks)]
+        if not chords:continue
+        lag,pitches=min(chords,key=lambda pair:pair[0])
+        if lag>1.05:continue
+        near=upper[bisect_left(times,t-1.2):bisect_left(times,t+.09)]
+        frames=t+np.array([-.07,-.035,-.01,.02,.045,.07,.095])
+        pos=np.rint(frames*SR).astype(int)[:,None]+np.arange(-720,720)
+        spec=abs(rfft(y[pos.clip(0,len(y)-1)]*window,4096,axis=1))
+        for p in sorted(pitches-keys):
+            if not 2<=q-p<=10:continue
+            if any(abs(v['pitch']-p)<=1 and v['endTime']>t-.04 and
+                   (v['pitch']!=p or v['startTime']>t-.17) for v in near):continue
+            bins=np.rint(440*2**((p-69)/12)*4096/SR*np.arange(1,4)).astype(int)
+            peak=spec[3:,bins].max(axis=0)
+            rise=(peak-spec[:3,bins].min(axis=0))/(spec[3:].max()+1e-6)
+            side=spec[3:,bins[0]+np.array([-6,6])].max()
+            if peak[0]<max(1e-4,1.35*side) or rise[0]<.15 or rise[1]<.005 or rise[2]<.01:continue
+            if rise[1]+rise[2]<.03:continue
+            yield t,p,len(nearby),min(duration,.12)
+
+
 def verify_motifs(y,notes):
     """Let a repeat suggest a time, then require a local attack and harmonic support."""
     times=[n['startTime'] for n in notes]
     candidates=list(alternating_bass(y,notes))
+    candidates.extend((votes,t,p,d) for t,p,votes,d in voicing_candidates(y,notes))
     for t,p,votes,duration in motif_candidates(notes):
         left=bisect_left(times,t-1.3)
         right=bisect_left(times,t+.11)
