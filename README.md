@@ -1,6 +1,12 @@
-# SongScription Studio
+# ClefShift
 
 [Windows executable and build instructions](windows/README.md) · [Android app and build instructions](android/README.md)
+
+## Arrangement and local study scores
+
+Fast piano arrangements can retain inner voices and octave doublings. Automatic timing checks for a double pulse in busy triple meter. A specified tempo always takes priority. Exact keeps its own detection path.
+
+An optional private build can set `CLEFSHIFT_SCORES` to an external JSON path containing an array of records with `bytes`, `sha256` and `score` (a SongAnalysis with one opening section). A matching recording enables immediate reference playback. With default timing, a compatible reference can also replace the opening bars while the rest remains automatic. Use **Auto only** for evaluation. The default build has no study scores. Personal builds embed that data into their web assets, so keep those packages private and rebuild without the variable before distribution.
 
 ## Desktop modes
 
@@ -8,7 +14,7 @@
 - **Arrangement** reduces percussion in the analysis signal and adapts the combined musical line to the selected target. Changing instruments in the studio revoices the arrangement. Pitched solo instruments get one line and piano retains backing notes.
 - **Chord Progression** opens the chord grid and plays its detected harmony. The Chords switch toggles a separate sampled piano guide. Matching consecutive bars use a repeat symbol while playback retains each visit.
 
-The Android offline engine is separate. To regenerate the saxophone calibration on Windows with the bundled sound bank, run the following from the project root.
+Android and Windows share the local Python analysis engine. To regenerate the saxophone calibration on Windows with the bundled sound bank, run the following from the project root.
 
 ```powershell
 foreach ($program in 64,65,66,67) { node scripts/calibrate.mjs "$env:TEMP/sax-$program.raw" $program }

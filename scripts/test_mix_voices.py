@@ -6,6 +6,35 @@ from mix_voices import arrange_mix, SR
 
 
 class MixTests(unittest.TestCase):
+    def test_fast_pulse_requires_evidence_and_respects_manual_tempo(self):
+        from timeline import arranged_pulse, signature
+        bars=[dict(ts=signature('3/4'),bpm=120,partial=False,
+                   ticks=[1.5*i+.5*k for k in range(4)]) for i in range(5)]
+        times=[i*1.5+k*.125 for i in range(5) for k in (0,2,4,6,7,9,11)]
+        self.assertEqual(arranged_pulse(bars,times,[{'bpm':120}]),bars)
+        self.assertEqual(arranged_pulse(bars,np.arange(0,7.5,.5),[]),bars)
+        result=arranged_pulse(bars,times,[])
+        self.assertEqual(len(result),10)
+        self.assertTrue(all(b['bpm']==240 and len(b['ticks'])==4 for b in result))
+        self.assertEqual(result[-1]['ticks'][-1],7.5)
+        for a,b in zip(result,result[1:]):
+            self.assertAlmostEqual(a['ticks'][-1],b['ticks'][0])
+
+    def test_reduction_keeps_upper_chord_and_preserves_source(self):
+        from arrange import piano_reduction
+        from notes import note_event
+        bar=dict(bpm=200,partial=False,timeSignature=dict(numerator=3,denominator=4),
+                 startTime=0,endTime=.9,chords=[])
+        top=dict(note_event(72,0,.21,.94),part='melody',id='a')
+        source=[note_event(65,.01,.2,.86)]
+        result=piano_reduction([top],source,[bar])
+        self.assertEqual([n['pitch'] for n in result],[72,65])
+        self.assertTrue(result[1]['upperVoice'])
+        self.assertEqual(result[1]['endTime'],result[0]['endTime'])
+        self.assertNotIn('reduced',top)
+        self.assertEqual(piano_reduction([top],source,[dict(bar,bpm=120)]),[top])
+        self.assertEqual(piano_reduction([],source,[bar]),[])
+
     def test_bass_octave_balance_does_not_split_a_held_note(self):
         from mix_voices import bass_line
         keys=np.arange(28,51)

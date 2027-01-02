@@ -1,6 +1,6 @@
 {
   "name": "songscription-studio",
-  "productName": "SongScription Studio",
+  "productName": "ClefShift",
   "version": "1.3.0",
   "main": "main.cjs",
   "private": true

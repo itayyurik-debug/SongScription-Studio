@@ -11,6 +11,9 @@ export interface Note {
   velocity: number; // 0-1
   confidence: number; // 0-1
   part?: 'melody' | 'accompaniment';
+  upperVoice?: boolean;
+  reduced?: boolean;
+  detached?: boolean;
 }
 
 export interface Chord {

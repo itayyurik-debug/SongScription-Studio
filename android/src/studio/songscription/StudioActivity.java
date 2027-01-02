@@ -235,8 +235,8 @@ public class StudioActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 PrintManager manager = (PrintManager) getSystemService(PRINT_SERVICE);
-                manager.print("SongScription Studio",
-                    view.createPrintDocumentAdapter("SongScription Studio"), null);
+                manager.print("ClefShift",
+                    view.createPrintDocumentAdapter("ClefShift"), null);
             }
         });
         printView.loadDataWithBaseURL(ORIGIN, html, "text/html", "UTF-8", null);

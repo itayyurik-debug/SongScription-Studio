@@ -22,7 +22,7 @@ const HeaderComponent = ({ analysis, fileName, trackTitle, trackArtist, thumbnai
           </div>
           <div>
             <h1 className="text-lg font-bold tracking-tight bg-gradient-to-r from-[#10b981] via-[#06b6d4] to-[#8b5cf6] bg-clip-text text-transparent">
-              SongScription Studio
+              ClefShift
             </h1>
             {hasTrack && (
               <div className="flex items-center gap-3 mt-1 min-w-0">

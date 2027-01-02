@@ -92,7 +92,7 @@ function leadRows<T>(items:T[], budget:number, firstAllowance:number,
   costs[items.length]=0;
   for(let start=items.length-1;start>=0;start--){
     let used=firstAllowance;
-    for(let end=start;end<Math.min(items.length,start+8);end++){
+    for(let end=start;end<Math.min(items.length,start+10);end++){
       if(end>start && startsSystem(items[end]))break;
       used+=widthOf(items[end])+(end===start?0:allowance(items[end],items[end-1]));
       if(end>start && used>budget)break;

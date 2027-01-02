@@ -233,6 +233,52 @@ def infer_grouping(meter, t, period, times, levels):
     return max(variants, key=lambda g:sum(accents[np.cumsum([0]+g[:-1])]))
 
 
+def arranged_pulse(bars, onsets, changes):
+    """Prefer two fast triple bars to one busy bar only for a sustained pulse.
+
+    Preserve the detected downbeats and segment boundaries. Never reinterpret
+    a user-specified tempo, including a tempo inherited by later changes.
+    """
+    if any(c.get('bpm') for c in changes):
+        return bars
+    result=[]
+    i=0
+    times=np.asarray(onsets)
+    while i<len(bars):
+        first=bars[i]
+        if first['ts']['label']!='3/4' or not 90<=first['bpm']<=125:
+            result.append(first)
+            i+=1
+            continue
+        j=i+1
+        while (j<len(bars) and bars[j]['ts']==first['ts'] and
+               abs(bars[j]['bpm']/first['bpm']-1)<.045):
+            j+=1
+        dense=syncopated=0
+        for bar in bars[i:min(j,i+10)]:
+            a,b=bar['ticks'][0],bar['ticks'][-1]
+            if bar['partial']:continue
+            lo,hi=times.searchsorted([a-.04,b-.04])
+            position=(times[lo:hi]-a)*12/(b-a)
+            slots=set(np.rint(position[abs(position-np.rint(position))<.28]).astype(int))
+            dense+=len(slots)>=5 and len(slots & {2,6,10})>=2
+            syncopated+=len(slots & {1,3,5,7,9,11})>=2
+        double=dense>=3 and syncopated>=2
+        for bar in bars[i:j]:
+            if not double:
+                result.append(bar)
+                continue
+            a,b=bar['ticks'][0],bar['ticks'][-1]
+            half=(b-a)/2 if not bar['partial'] else 90/bar['bpm']
+            for start in (a,a+half):
+                if b-start<1e-6:continue
+                stop=min(start+half,b)
+                ticks=[float(x) for x in np.linspace(start,start+half,4)[:-1] if x<stop-1e-6]+[stop]
+                result.append(dict(bar,ticks=ticks,bpm=2*bar['bpm'],partial=stop-start<half-.001))
+        i=j
+    return result
+
+
 def timeline(y, changes):
     times, levels, flux, flux_hop = attacks(y, include_flux=True)
     duration = len(y) / SR

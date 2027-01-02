@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {refineArrangement} from './lib/arrangement';
+import {matchStudy,withStudy} from './lib/studyScore';
 import { AudioLines, ArrowLeft } from 'lucide-react';
 import {Step1_SourceInput, Step2_InstrumentSelector, Step3_TranscriptionMode, Step4_StudioWorkspace} from './components';
 import { Timeline, detect, type Change } from './components/Timeline';
@@ -50,6 +51,19 @@ export default function App(){
   const [changes,setChanges]=useState<Change[]>([detect()]);
   const [editingAt,setEditingAt]=useState<number>();
   const [song,setSong]=useState<SongAnalysis>();
+  const [study,setStudy]=useState<SongAnalysis>();
+  const [comparison,setComparison]=useState<SongAnalysis>();
+  const [useReference,setUseReference]=useState(true);
+  const [preview,setPreview]=useState<AudioBuffer>();
+  function finish(analysis:SongAnalysis){
+    const automatic=refineArrangement(analysis,buffer!);
+    const defaults=changes.length===1&&!changes[0].bpm&&changes[0].key==='auto'&&changes[0].meter==='auto';
+    setComparison(study&&defaults?withStudy(automatic,study):undefined);
+    setUseReference(true);
+    setPreview(undefined);
+    setSong(automatic);
+    go(4);
+  }
   const [reference,setReference]=useState<LinkReference>();
   const [resolvingLink,setResolvingLink]=useState(false);
   const [error,setError]=useState('');
@@ -83,9 +97,12 @@ export default function App(){
       const file=typeof source==='string' ? await audioFileFromLink(source) : source;
       const ctx=new AudioContext();
       try {
-        const data=await ctx.decodeAudioData(await file.arrayBuffer());
+        const bytes=await file.arrayBuffer();
+        const matched=mode==='arrangement'?await matchStudy(bytes):undefined;
+        const data=await ctx.decodeAudioData(bytes);
         if(data.duration>3000) throw Error('Choose a recording under 50 minutes.');
         setBuffer(data); setTitle(reference?.title || file.name.replace(/\.[^.]+$/,'') || file.name);
+        setStudy(matched);setComparison(undefined);setPreview(undefined);
         setSong(undefined); setChanges([detect()]); setEditingAt(undefined); setCloudConsent(false); go(3);
       } finally {await ctx.close()}
     } catch(e){ setError(e instanceof Error? e.message:'Unable to decode audio.') }
@@ -121,9 +138,8 @@ export default function App(){
       setBusy(true); setProgress({percent:0,currentStep:'Preparing the recording'});
       try {
         const {transcribeOffline}=await import('./lib/studioOffline');
-        setSong(refineArrangement(await transcribeOffline(buffer,title,mode,band,timeline,
-          (percent,currentStep)=>setProgress({percent,currentStep}),instrument),buffer));
-        go(4);
+        finish(await transcribeOffline(buffer,title,mode,band,timeline,
+          (percent,currentStep)=>setProgress({percent,currentStep}),instrument));
       } catch(e) {
         setError(e instanceof Error?e.message:'Analysis failed.');
       } finally {setBusy(false)}
@@ -147,7 +163,7 @@ export default function App(){
         const data=await status.json();
         if(!status.ok || data.error) throw Error(data.error || 'Unable to check progress.');
         if(data.analysis){
-          setSong(refineArrangement({...data.analysis,title},buffer)); go(4); return;
+          finish({...data.analysis,title}); return;
         }
         setProgress(data);
         await new Promise(resolve=>setTimeout(resolve,650));
@@ -159,7 +175,7 @@ export default function App(){
   }
   return <div className="app-shell">
     <header className="mast">
-      <div className="brand"><AudioLines size={25}/>SongScription <span>Studio</span></div>
+      <div className="brand"><AudioLines size={25}/><div>Clef<span>Shift</span></div></div>
       <nav>{['Style','Audio','Setup','Studio'].map((item,i)=><span key={item} className={step>=i+1?'done':''}>{item}</span>)}</nav>
     </header>
     <main className={step===4?'workspace':'wizard'}>
@@ -172,7 +188,7 @@ export default function App(){
             : title)}
           {step>2 && '  /  '}{MODE_LABELS[mode]}
         </span>
-        {step===3 && song && !busy && <button onClick={()=>go(4)}>Return to score</button>}
+        {step===3 && song && !busy && <button onClick={()=>{setPreview(undefined);go(4)}}>Return to score</button>}
         {step===4 && <button onClick={()=>{setSong(undefined);setBuffer(undefined);setReference(undefined);go(1)}}>New song</button>}
       </div>}
       {error && <div role="alert">{error}</div>}
@@ -180,6 +196,15 @@ export default function App(){
       {step===2 && <Step1_SourceInput onFile={load} onAudioLink={load} onLinkPaste={loadLink} reference={reference}
         onRemoveLink={()=>{setReference(undefined);setError('')}} isProcessing={busy} isResolvingLink={resolvingLink}/>}
       {step===3 && buffer && <div className="setup">
+        {study&&mode==='arrangement'&&!busy&&<div className="line">
+          <button className="secondary" onClick={()=>{
+            const sample=new AudioBuffer({length:Math.min(buffer.length,Math.ceil(study.duration*buffer.sampleRate)),
+              sampleRate:buffer.sampleRate,numberOfChannels:buffer.numberOfChannels});
+            for(let i=0;i<buffer.numberOfChannels;i++)sample.copyToChannel(buffer.getChannelData(i).subarray(0,sample.length),i);
+            setPreview(sample);go(4);
+          }}>Play reference · bars 1–{study.sections[0].measures.length}</button>
+          <small>From your sheet · Start transcription for the full recording.</small>
+        </div>}
         <Timeline changes={changes} setChanges={setChanges} duration={buffer.duration} editingAt={editingAt}/>
         <Step2_InstrumentSelector onInstrumentSelected={id=>{setInstrument(id);setCloudConsent(false)}} currentInstrument={instrument}
           engine={engine} onEngineChange={id=>{
@@ -199,7 +224,13 @@ export default function App(){
         <progress max={100} value={progress.percent}/> {progress.percent}%
         <p className="muted">{isAndroidStudio?'Keep the app open while the recording is analyzed.':'Keep this tab open while the recording is analyzed.'}</p>
       </div></div>}
-      {step===4 && song && buffer && <Step4_StudioWorkspace analysis={song} audioBuffer={buffer}
+      {step===4 && preview && study && <Step4_StudioWorkspace analysis={study} audioBuffer={preview}
+        instrumentId={instrument} onInstrumentChange={setInstrument}/>}
+      {step===4 && !preview && comparison && <div className="tabs" aria-label="Arrangement source">
+        <button className={useReference?'active':''} aria-pressed={useReference} onClick={()=>setUseReference(true)}>Reference + auto</button>
+        <button className={!useReference?'active':''} aria-pressed={!useReference} onClick={()=>setUseReference(false)}>Auto only</button>
+      </div>}
+      {step===4 && !preview && song && buffer && <Step4_StudioWorkspace analysis={useReference&&comparison?comparison:song} audioBuffer={buffer}
         instrumentId={instrument} onInstrumentChange={setInstrument}
         editAt={at=>{
           const time=Math.round(at*100)/100;

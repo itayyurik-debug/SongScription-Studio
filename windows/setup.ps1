@@ -10,7 +10,7 @@ if ((Get-FileHash $archive).Hash -ne '9877DF902530F96357D13A7A31AE2B9DF67F48B11F
 New-Item -ItemType Directory -Force $nsis,$Output | Out-Null
 tar.exe -xf $archive -C $nsis
 if ($LASTEXITCODE) {throw 'NSIS extraction failed'}
-$modules=Join-Path $base 'build/installer/SongScription Studio/_internal/scripts'
+$modules=Join-Path $base 'build/installer/ClefShift/_internal/scripts'
 New-Item -ItemType Directory -Force $modules | Out-Null
 Copy-Item "$PSScriptRoot/../scripts/piano_focus.py","$PSScriptRoot/../scripts/verify_piano.py" -Destination $modules
 & "$nsis/makensis.exe" /V2 "/DSTAGE=$base\build" "/DOUTPUT=$Output" "$PSScriptRoot\studio.nsi"

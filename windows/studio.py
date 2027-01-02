@@ -180,4 +180,4 @@ if __name__=='__main__':
     try:
         launch()
     except Exception as exc:
-        ctypes.windll.user32.MessageBoxW(None,str(exc),'SongScription Studio',16)
+        ctypes.windll.user32.MessageBoxW(None,str(exc),'ClefShift',16)

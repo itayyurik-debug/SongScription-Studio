@@ -1,16 +1,16 @@
 Unicode True
 !include "MUI2.nsh"
-!define NAME "SongScription Studio"
+!define NAME "ClefShift"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SongScriptionStudio"
 !define MUI_ICON "${STAGE}\studio.ico"
 !define MUI_UNICON "${STAGE}\studio.ico"
 Name "${NAME}"
-OutFile "${OUTPUT}\SongScription-Studio-Setup.exe"
+OutFile "${OUTPUT}\ClefShift-Setup.exe"
 RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\${NAME}"
+InstallDir "$LOCALAPPDATA\Programs\SongScription Studio"
 SetCompressor zlib
 SetCompress off
-BrandingText "${NAME} 1.14"
+BrandingText "${NAME} 1.15"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
@@ -26,10 +26,16 @@ Section "Studio and offline transcription engine" Core
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File /r /x "__pycache__" "${STAGE}\installer\${NAME}\*.*"
+  ReadRegStr $0 HKCU "${KEY}" "DisplayIcon"
+  StrCmp $0 "$INSTDIR\SongScription Studio.exe" 0 migrated
+    Delete "$SMPROGRAMS\SongScription Studio.lnk"
+    Delete "$DESKTOP\SongScription Studio.lnk"
+    Delete "$INSTDIR\SongScription Studio.exe"
+  migrated:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${NAME}.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.14.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.15.0"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\${NAME}.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1

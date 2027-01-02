@@ -321,6 +321,12 @@ export function saxLeadPart(song: SongAnalysis, instrumentId: string): SongAnaly
   if(arrange && instrument.clef==='percussion')return song;
 
   const {low, high} = instrument.range;
+  // A two-staff reduction already has playable pitches. Running its upper
+  // voices through the monophonic wind selector drops notes under a tie.
+  if(arrange && instrument.clef==='grand' && song.notes.some(n=>n.reduced) &&
+     song.notes.every(n=>n.pitch>=low && n.pitch<=high)){
+    return {...song,notes:song.notes.slice()};
+  }
   const candidates = (song.leadNotes ?? song.notes.filter(note => note.part !== 'accompaniment'))
     .filter(note => note.endTime > note.startTime);
   const inRange = (pitch: number) => pitch >= low && pitch <= high;

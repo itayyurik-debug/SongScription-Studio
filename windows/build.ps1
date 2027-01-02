@@ -35,7 +35,7 @@ try {
         $layout='--onedir'
         $dest="$work/installer"
     }
-    & $Python -m PyInstaller --noconfirm --windowed $layout --noupx --name "SongScription Studio" --paths scripts `
+    & $Python -m PyInstaller --noconfirm --windowed $layout --noupx --name "ClefShift" --paths scripts `
       --distpath $dest --workpath "$work/temp" --specpath $work --icon "$work/studio.ico" `
       --add-data "$electron/dist:runtime" --add-data "$PWD/windows/desktop:desktop" `
       --add-data "$work/instruments.json:." --add-data "$work/web:dist" --add-data "$PWD/dist/sounds:dist/sounds" `

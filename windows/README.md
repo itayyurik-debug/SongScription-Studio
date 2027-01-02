@@ -1,4 +1,4 @@
-# SongScription Studio for Windows
+# ClefShift for Windows
 
 ## Version 1.6
 
@@ -10,11 +10,11 @@ Exact piano keeps high-confidence native timings on clean recordings and checks 
 
 ## Windows installer
 
-Run `SongScription-Studio-Setup.exe` to install Studio for your Windows account. Close a running Studio window before upgrading. Setup creates a Start menu entry and offers a desktop shortcut. Remove the application from Windows Settings under Installed apps. The installer does not replace standalone EXE copies.
+Run `ClefShift-Setup.exe` to install Studio for your Windows account. Close a running Studio window before upgrading. Setup creates a Start menu entry and offers a desktop shortcut. Remove the application from Windows Settings under Installed apps. The installer does not replace standalone EXE copies.
 
 For an installer build add `-Installer` to the build command below. The build uses a checksum-pinned NSIS archive, and embeds the local engine, web UI and desktop runtime in the installer.
 
-Open `SongScription Studio.exe` on 64-bit Windows. The executable includes an Electron desktop window, a Python runtime, Studio DSP and the sound bank. No separately installed browser or development tools are required. The engine listens only on a randomly assigned loopback port during the session. Save exports before closing the window.
+Open `ClefShift.exe` on 64-bit Windows. The executable includes an Electron desktop window, a Python runtime, Studio DSP and the sound bank. No separately installed browser or development tools are required. The engine listens only on a randomly assigned loopback port during the session. Save exports before closing the window.
 
 The standalone file can take a few seconds to unpack at startup. It does not check GitHub or replace itself automatically. A newly built executable includes the changes present at build time. Keep your previous working version until the new one has been tested.
 
@@ -37,6 +37,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1 -Python $p
 
 The default output folder is Downloads. Use `-Output` to select a different folder. The resulting executable has no publisher signature.
 
-To verify the packaged API with a local WAV, run `python windows/smoke.py "path/to/SongScription Studio.exe" path/to/clip.wav`. This starts a temporary test session and exercises Exact piano, Arrangement, Chord Progression, tenor sax and MIDI download.
+To verify the packaged API with a local WAV, run `python windows/smoke.py "path/to/ClefShift.exe" path/to/clip.wav`. This starts a temporary test session and exercises Exact piano, Arrangement, Chord Progression, tenor sax and MIDI download.
 
 For a hidden desktop integration check, pass `--check-window` and a short local MP3 under 2 MB to the executable. Read the new `%APPDATA%\SongScription Studio\window-check.json` after the app exits. This checks real audio decoding, full-score rendering and playback transport.

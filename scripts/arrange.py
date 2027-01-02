@@ -2,7 +2,163 @@
 from bisect import bisect_left
 from itertools import pairwise
 
-from notes import NAMES
+from notes import NAMES, note_event
+
+
+def piano_reduction(voices, source, measures):
+    """Recover simultaneous attacks lost by the two monophonic trackers.
+
+    Use the polyphonic detections for evidence, keeping the top line separately
+    playable by a single wind instrument. Only quantize brisk, regular bars.
+    """
+    times=[n['startTime'] for n in source]
+    if not measures:return voices
+    starts=[m['startTime'] for m in measures]
+    regular=[m['bpm']>=180 and not m['partial'] and m['timeSignature']['denominator']==4
+             for m in measures]
+    if not any(regular):return voices
+    groups=[[] for _ in measures]
+    for n in voices:
+        i=max(0,bisect_left(starts,n['startTime']+1e-7)-1)
+        if (i+1<len(starts) and regular[i] and regular[i+1]
+                and starts[i+1]-n['startTime']<.048):
+            i+=1
+        groups[i].append(n)
+    result=[]
+    for index,(bar,group) in enumerate(zip(measures,groups)):
+        a,b=bar['startTime'],bar['endTime']
+        count=bar['timeSignature']['numerator']*2
+        if not regular[index]:
+            result.extend(group)
+            continue
+        step=(b-a)/count
+        def slot(n):
+            return max(0,min(count-1,round((n['startTime']-a)/step)))
+        raw=source[bisect_left(times,a-.048):bisect_left(times,b-.048)]
+        lead={}
+        bass={}
+        for n in group:
+            line=lead if n['part']=='melody' else bass
+            k=slot(n)
+            if k not in line or n['confidence']>line[k]['confidence']:
+                line[k]=n
+        if lead:
+            # A clear key in the original fit may be missing at a voice change.
+            for n in raw:
+                k=slot(n)
+                if k in lead or n['confidence']<.75 or n['duration']<.07:continue
+                if not 58<=n['pitch']<=84:continue
+                near=min(lead,key=lambda j:abs(k-j))
+                if abs(lead[near]['pitch']-n['pitch'])>8:continue
+                if any(abs(j-k)==1 and lead[j]['pitch']==n['pitch'] for j in lead):continue
+                if any(j<k and v['endTime']>a+(k+.4)*step for j,v in lead.items()):continue
+                lead[k]=dict(n,part='melody')
+        # Restore an independently struck lower octave only in a doubled line.
+        doubles={}
+        for k,n in lead.items():
+            for m in raw:
+                if slot(m)==k and n['pitch']-m['pitch']==12 and m['confidence']>.58:
+                    doubles[k]=dict(m,part='accompaniment')
+        if doubles and len(bass)<=1 and len(doubles)*2>=len(lead):
+            bass=doubles
+        elif len(doubles)==1 and not bass and len(lead)>=3:
+            # Sparse doubling, followed by a confirmed octave passage.
+            upcoming=source[bisect_left(times,b-.048):bisect_left(times,b+2*(b-a))]
+            pairs=sum(any(abs(z['startTime']-m['startTime'])<.05 and
+                          z['pitch']==m['pitch']+12 for z in upcoming)
+                      for m in upcoming if 45<=m['pitch']<60)
+            if pairs>=3:
+                for k,n in lead.items():
+                    if k in doubles:continue
+                    lower=note_event(n['pitch']-12,n['startTime'],n['endTime'],.55)
+                    lower.update(part='accompaniment',id='answer-'+n['id'],velocity=n['velocity']*.65)
+                    doubles[k]=lower
+                bass=doubles
+        chord=bar['chords'][0] if len(bar['chords'])==1 else None
+        tones=set()
+        if bass is not doubles and chord and chord['root'] in NAMES and chord['quality'] in ('','m','7','m7') and bass:
+            root=NAMES.index(chord['root'])
+            tones={root,(root+(3 if chord['quality'].startswith('m') else 4))%12,(root+7)%12}
+            if 0 not in bass and 1 in bass and bass[1]['pitch']%12==root and 0 in lead:
+                bass[0]=bass.pop(1)
+            last=count-1
+            if 0 in bass and last in bass and len(bass)==2:
+                interval=(bass[last]['pitch']-bass[0]['pitch'])%12
+                if interval==7 and bass[last]['duration']>=step:
+                    bass[last-1]=bass.pop(last)
+                elif interval in (1,11) and bass[0]['duration']>=(count-1)*step:
+                    # A pickup to the following bass note should not interrupt
+                    # the sustain already tracked across almost the whole bar.
+                    del bass[last]
+            if len(bass)>1:
+                for k in sorted(bass)[1:]:
+                    if k-1 in bass and bass[k]['pitch']==bass[k-1]['pitch']:
+                        del bass[k]
+            # Stabilize the register when the bass walks down to a fifth.
+            if 0 in bass and bass[0]['pitch']%12==root and bass[0]['pitch']>=47:
+                n=bass[0]
+                if len(bass)==1 or any(z['pitch']==n['pitch']-5 for z in bass.values()):
+                    bass[0]=dict(n,**note_event(n['pitch']-12,n['startTime'],n['endTime'],n['confidence']))
+                    bass[0]['velocity']=n['velocity']
+            # A tracker can hold a single pitch over a repeated arpeggio.
+            # Use two earlier statements only when their rhythm, endpoints
+            # and intervening chord tone agree and the tone is in this bar.
+            if len(lead)>=3 and len({z['pitch'] for z in lead.values()})==1:
+                occupied=sorted(lead)
+                pitch=lead[occupied[0]]['pitch']
+                votes={}
+                for prior in groups[max(0,index-16):index]:
+                    phrase=tuple(z['pitch'] for z in prior if z['part']=='melody')
+                    if len(phrase)==len(lead) and phrase[0]==phrase[-1]==pitch:
+                        votes[phrase]=votes.get(phrase,0)+1
+                for phrase,frequency in sorted(votes.items(),key=lambda x:-x[1]):
+                    if frequency<2:break
+                    if any(p%12 not in tones or abs(p-pitch)>7 for p in phrase):continue
+                    for k,p in zip(occupied,phrase):
+                        if p!=pitch and any(m['pitch']%12==p%12 for m in raw+list(bass.values())):
+                            v=lead[k]
+                            lead[k]=dict(v,**note_event(p,v['startTime'],v['endTime'],.6))
+                    break
+        shaped=[]
+        for line in (lead,bass):
+            order=sorted(line)
+            for k,next_k in zip(order,order[1:]+[count]):
+                n=line[k]
+                start=a+k*step
+                span=next_k-k
+                length=max(1,round(n['duration']/step))
+                if span<=2 or (span<=4 and length>=span-1):
+                    length=span
+                if (line is bass and bass is not doubles and tones and k==0 and
+                        n['pitch']%12 in tones and len(lead)>=2 and length>=2):
+                    length=span
+                stop=min(b,a+(k+min(span,length))*step)
+                v=dict(n,startTime=start,endTime=stop,duration=stop-start,
+                       detached=bool(n['duration']<(stop-start)*.73),reduced=True)
+                shaped.append(v)
+                if line is not lead or bass is doubles:continue
+                # The inner voice shares the top note's rhythm and articulation.
+                inner=[m for m in raw if slot(m)==k and m['confidence']>=.42
+                       and 3<=n['pitch']-m['pitch']<=10 and m['pitch']>=54
+                       and all(abs(z['pitch']-m['pitch'])>2 for z in bass.values())]
+                candidates=[m['pitch'] for m in inner if not tones or m['pitch']%12 in tones
+                            or n['pitch']%12 not in tones]
+                if not candidates and tones and n['pitch']%12 in tones and len(lead)>=2 and span>=2:
+                    # A compact harmony under a stable melody. Choose only a
+                    # chord member heard elsewhere in this phrase.
+                    context=source[bisect_left(times,a-4):bisect_left(times,b+4)]
+                    heard={m['pitch']%12 for m in context if m['confidence']>=.45}
+                    candidates=[n['pitch']-d for d in (9,8,7,5,4,3)
+                                if n['pitch']-d>=54 and (n['pitch']-d)%12 in tones
+                                and (n['pitch']-d)%12 in heard]
+                if not candidates:continue
+                p=candidates[0]
+                tone=note_event(p,start,stop,.65)
+                tone.update(id='voicing-'+str(n['id']),part='accompaniment',upperVoice=True,
+                            velocity=.72*n['velocity'],detached=v['detached'],reduced=True)
+                shaped.append(tone)
+        result.extend(shaped)
+    return sorted(result,key=lambda n:n['startTime'])
 
 
 def attack_groups(notes):

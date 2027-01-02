@@ -293,6 +293,9 @@ const studioApiPlugin: Plugin = {
 };
 
 export default defineConfig({
+  // Personal study scores are supplied outside the repository, only when building locally.
+  define: {__STUDY_SCORES__: process.env.CLEFSHIFT_SCORES
+    ? JSON.stringify(JSON.parse(fs.readFileSync(process.env.CLEFSHIFT_SCORES,'utf8'))) : '[]'},
   plugins: [react(), tailwindcss(), studioApiPlugin],
   server: {
     port: 5173,

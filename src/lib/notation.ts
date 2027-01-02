@@ -128,6 +128,7 @@ function cleanReleases(events: PerformanceEvent[], total: number, unit: number) 
 }
 
 export function trebleStaff(note:Note){
+  if(note.upperVoice)return true;
   if(note.part==='melody')return note.pitch>=55;
   if(note.part==='accompaniment')return note.pitch>62;
   return note.pitch>=60;
@@ -215,7 +216,7 @@ export function notation(bar: Measure, notes: Note[], lead = false): WrittenEven
     const start = Math.max(0, snap(attack));
     if (start >= total || (attack < 0 && snap(release) <= 0)) continue;
     events.push({
-      note, attack, release, start,
+      note, attack, release, start, staccato:note.detached,
       end: Math.min(total, Math.max(start + unit, snap(release))),
     });
   }

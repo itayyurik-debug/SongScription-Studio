@@ -1,4 +1,4 @@
-# SongScription Studio for Android
+# ClefShift for Android
 
 ## Version 1.11
 

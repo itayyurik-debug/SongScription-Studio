@@ -12,10 +12,10 @@ if __name__ == "__main__":
     os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 
 import numpy as np
-from timeline import timeline
+from timeline import timeline, arranged_pulse
 from scipy.ndimage import maximum_filter1d
 
-from arrange import arrange_notes, attack_groups, lead_notes, select_melody
+from arrange import arrange_notes, attack_groups, lead_notes, select_melody, piano_reduction
 from notes import audio_windows, NAMES, SR, extract_notes
 from structure import segment
 from transcription_models import transcribe
@@ -136,13 +136,82 @@ def classify(profile, previous=None):
     return 0., "", ""
 
 
-def build_measures(y, notes, bars, harmony_notes=None):
+def fast_harmony(chroma, hop, bars, keys, notes):
+    """Pool short bars. Repeated bass resolutions can disambiguate a minor key."""
+    readings={}
+    bass=[n for n in notes if n.get('part')=='accompaniment' and n['pitch']<=52]
+    times=np.array([n['startTime'] for n in bass])
+    i=0
+    while i<len(bars):
+        if bars[i]['bpm']<180 or bars[i]['partial']:
+            i+=1
+            continue
+        j=i+1
+        while (j<len(bars) and bars[j]['key']==bars[i]['key'] and bars[j]['bpm']>=180
+               and bars[j]['ts']==bars[i]['ts'] and not bars[j]['partial']):
+            j+=1
+        observations=[]
+        for bar in bars[i:j]:
+            a,b=bar['ticks'][0],bar['ticks'][-1]
+            vector=chroma[round(a/hop):round(b/hop)].sum(0)
+            lo,hi=times.searchsorted([a-.05,b-.05])
+            low=bass[lo:hi]
+            root=None
+            if low:
+                anchor=max(low,key=lambda n:min(.35,n['duration'])+.22*(n['startTime']<a+.09))
+                root=anchor['pitch']%12
+            observations.append((vector,root))
+        if len(observations)>=12 and bars[i]['key']=='auto':
+            context=observations[:32]
+            profile=sum(v for v,_ in context)
+            scores=key_scores(profile)
+            roots=[root for _,root in context]
+            candidates=[]
+            for tonic in range(12):
+                resolutions=sum(a==(tonic+7)%12 and b==tonic for a,b in zip(roots,roots[1:]))
+                if resolutions<2:continue
+                for mode,third in [('minor',3),('major',4)]:
+                    candidate=(NAMES[tonic],mode)
+                    if scores[candidate]<max(scores.values())-.055:continue
+                    if profile[(tonic+third)%12]<=profile[(tonic+7-third)%12]:continue
+                    candidates.append((scores[candidate]+.02*resolutions,candidate))
+            if candidates:
+                end=i
+                while end<j and keys[end]==keys[i]:end+=1
+                keys[i:end]=[max(candidates)[1]]*(end-i)
+        for index,(vector,root) in enumerate(observations,i):
+            if root is None or not vector.any():continue
+            v=vector/vector.max()
+            tonic,mode=keys[index]
+            home=NAMES.index(tonic)
+            dominant=(home+7)%12
+            if (mode=='minor' and root in ((dominant+7)%12,(dominant+3)%12)
+                    and v[dominant]>.52 and v[(dominant+7)%12]>.38):
+                root=dominant
+            degree=(root-home)%12
+            if v[root]<.16 and v[(root+7)%12]<.35:continue
+            if v[root]<.25 and degree not in (0,7):continue
+            minor=degree in ((0,5) if mode=='minor' else (2,4,9))
+            if degree!=7 and max(v[(root+3)%12],v[(root+4)%12])>.58:
+                minor=v[(root+3)%12]>v[(root+4)%12]
+            quality='m' if minor else ''
+            if v[(root+10)%12]>.6 and v[(root+(3 if minor else 4))%12]>.38:
+                quality+='7'
+            readings[index]=(float(min(1,.5+.5*v[root])),NAMES[root],quality)
+        i=j
+    return readings
+
+
+def build_measures(y, notes, bars, harmony_notes=None, arrangement=False):
     if harmony_notes is None:
         harmony_notes = notes
     chroma, hop = chromagram(y)
     measures, chords = [], []
     previous_chord = None
     keys = measure_keys(chroma, hop, bars)
+    harmony=fast_harmony(chroma,hop,bars,keys,notes) if arrangement else {}
+    first_support=next((n['startTime'] for n in notes if n.get('part')=='accompaniment'
+                        and n['pitch']<=48),float('inf'))
     cursor = 0
     active_cursor = 0
     active = []
@@ -181,6 +250,14 @@ def build_measures(y, notes, bars, harmony_notes=None):
                 confidence, root, quality = classify(profile, previous_chord)
             else:
                 confidence, root, quality = 0., "", ""
+            if (arrangement and bar['bpm']>=180 and bar['endTime']<=first_support
+                    and len({n['pitch']%12 for n in bar['notes']})<3):
+                confidence,root,quality=0.,'',''
+            elif i in harmony:
+                confidence,root,quality=harmony[i]
+                bass_candidates=[]
+            elif arrangement and bar['bpm']>=180 and not bass_candidates and confidence<.85:
+                confidence,root,quality=0.,'',''
             symbol = root + quality if root else "N.C."
             bass = None
             if root:
@@ -392,7 +469,10 @@ def analyze_pcm(original, sr, audio, job, dest, band, mode, options, settings, p
         raise ValueError("Audio is silent or too short. Choose another recording.")
     y /= np.max(np.abs(y))
     progress(12, "Finding the beat")
-    bars, onsets = timeline(y, json.loads(options))
+    changes=json.loads(options)
+    bars, onsets = timeline(y, changes)
+    if mode=='arrangement' and band!='true':
+        bars=arranged_pulse(bars,onsets,changes)
     bpm, ts = bars[0]["bpm"], bars[0]["ts"]
     model_settings = json.loads(settings)
     if model_settings.get("engine", "auto") == "auto" and (band == "true" or mode != "exact"):
@@ -448,10 +528,18 @@ def analyze_pcm(original, sr, audio, job, dest, band, mode, options, settings, p
         harmony_notes, _ = extract_notes(y, lambda *_: None)
     if mix:
         notes = mix
-    key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes)
+    key, scale, measures, chords = build_measures(y, notes, bars, harmony_notes, arrangement=bool(mix))
     if mode == "arrangement" and not cloud:
         progress(80, "Arranging the melody and accompaniment")
     if mix:
+        notes=piano_reduction(notes,harmony_notes,measures)
+        for bar in measures:
+            bar['notes']=[]
+        index=0
+        for n in notes:
+            while index+1<len(measures) and n['startTime']>=measures[index]['endTime']:
+                index+=1
+            measures[index]['notes'].append(n)
         lead = [n for n in notes if n["part"]=="melody"]
     else:
         melody = piano_line(notes) if focus else None

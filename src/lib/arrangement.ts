@@ -22,7 +22,7 @@ export function probe(audio:AudioBuffer) {
 function phrase(line:Note[], limit:number) {
   return line.map((n,i)=>{
     const next=line[i+1];
-    if(!next || n.pitch===next.pitch || n.duration<.09)return n;
+    if(!next || n.reduced || n.pitch===next.pitch || n.duration<.09)return n;
     const gap=next.startTime-n.endTime;
     if(gap<=0 || gap>Math.min(limit,n.duration*.6))return n;
     const endTime=next.startTime;
@@ -40,6 +40,7 @@ function recoverLead(line:Note[],bass:Note[],power:Power) {
   let bassIndex=0;
   for(let i=1;i<line.length;i++){
     const previous=line[i-1], next=line[i];
+    if(previous.reduced || next.reduced)continue;
     const gap=next.startTime-previous.endTime;
     if(gap<.14||gap>1.2)continue;
     while(bassIndex<bass.length&&bass[bassIndex].endTime<=previous.endTime)bassIndex++;
@@ -94,6 +95,7 @@ export function refineArrangement(song:SongAnalysis,audio:AudioBuffer):SongAnaly
   const voices=[...lead,...low];
   let ci=0,li=0,last=-1;
   for(const n of low){
+    if(n.reduced)continue;
     const t=n.startTime;
     if(t-last<.36||n.duration<.16||n.pitch>50)continue;
     while(ci<song.chords.length && song.chords[ci].endTime<=t+.04)ci++;

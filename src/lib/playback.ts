@@ -152,7 +152,8 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
       const drums = instrument === 'drum-kit';
       const events: SampleEvent[] = chordEvents(song.chords,sampleOffset,sampleStart,rate,shift);
       for (const note of song.notes) {
-        if (note.endTime <= sampleOffset || !Number.isFinite(note.pitch) || note.velocity <= 0) continue;
+        const release=note.detached ? note.startTime+.68*note.duration : note.endTime;
+        if (release <= sampleOffset || !Number.isFinite(note.pitch) || note.velocity <= 0) continue;
         const channel = note.pitch < 48 ? 0 : note.pitch < 65 ? 1 : 2;
         const track = trackNames[channel];
         if (song.fullBand && (muted.includes(track) || (solo && solo !== track))) continue;
@@ -160,7 +161,7 @@ export function usePlayer(song: SongAnalysis, audio: AudioBuffer, instrument: st
           ? Math.max(35, Math.min(81, Math.round(note.pitch)))
           : Math.max(0, Math.min(127, Math.round(note.pitch) + shift));
         const at = sampleStart + Math.max(0, note.startTime - sampleOffset) / rate;
-        const end = Math.max(at + .016, start + (note.endTime - offset) / rate);
+        const end = Math.max(at + .016, start + (release - offset) / rate);
         const velocity = Math.max(1, Math.min(127, Math.round(127 * note.velocity *
           (note.part === 'accompaniment' ? .8 : 1))));
         events.push(
